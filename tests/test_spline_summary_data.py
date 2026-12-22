@@ -6,6 +6,8 @@ Run with `python tests/test_spline_summary_data.py` or with pytest.
 """
 import os
 import sys
+import types
+import warnings
 import numpy as np
 from scipy.interpolate import make_interp_spline
 from scipy.linalg import toeplitz
@@ -19,6 +21,7 @@ from Spline_summary_data import (
     compute_spline_summary_data,
     compute_spline_summary_data_modes,
     set_amplitude_floor,
+    warn_if_template_starts_in_segment,
 )
 
 N = 600
@@ -115,6 +118,30 @@ def test_invalid_input_raises():
         except ValueError:
             continue
         raise AssertionError("ValueError not raised")
+
+
+def test_template_warning():
+    def number_of_warnings(*templates):
+        likelihood = types.SimpleNamespace(template_start_warned=False, fmin=10)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for template in templates:
+                warn_if_template_starts_in_segment(
+                    likelihood, template, dict(chirp_mass=60.0), "H1"
+                )
+        assert likelihood.template_start_warned == (len(caught) > 0)
+        return len(caught)
+
+    early = np.ones(5, dtype=complex)
+    late = early * (np.arange(5) > 1)
+    assert number_of_warnings(early, early) == 0
+    assert number_of_warnings(early, late, late, late) == 1
+    # With several modes, a mode that vanishes everywhere is not a late start
+    vanishing = np.zeros(5, dtype=complex)
+    assert number_of_warnings(np.array([vanishing, early])) == 0
+    assert number_of_warnings(np.array([vanishing, vanishing])) == 0
+    assert number_of_warnings(np.array([vanishing, late])) == 1
+    assert number_of_warnings(np.array([late, late])) == 1
 
 
 if __name__ == "__main__":

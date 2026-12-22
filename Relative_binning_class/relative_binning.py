@@ -18,6 +18,7 @@ from exact import ExactLikelihoodTimeDomain
 from Spline_summary_data import (
     compute_spline_summary_data,
     set_amplitude_floor,
+    warn_if_template_starts_in_segment,
     warn_if_waveform_starts_in_segment,
 )
 
@@ -99,6 +100,7 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         self.fmin = fmin
         self.fref = fref
         self.spline_degree = spline_degree
+        self.template_start_warned = False
         self._Data_list = Data_list if Data_list else {}
 
         self.compute_SNR_TD_and_waveform_data()
@@ -457,6 +459,7 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
                     - self.injection_parameters[self._time_key]
                 ),
             )
+            warn_if_template_starts_in_segment(self, h22, parameters, k)
 
             F_plus, F_cross = self._antenna_pattern(parameters, det)
 

@@ -13,6 +13,7 @@ Run with:
 """
 import sys
 import os
+import warnings
 import bilby
 import numpy as np
 import pytest
@@ -962,3 +963,22 @@ class TestHigherModes:
             )
             assert obj.frame == frame
             assert obj.log_likelihood_ratio(**injection) > 0
+
+
+class TestTemplateWarning:
+
+    @pytest.mark.parametrize("likelihood_class", [RelativeBinningLikelihood22, RelativeBinningLikelihoodHM])
+    def test_one_warning_for_templates_that_start_in_segment(self, likelihood_class, higher_modes_setup):
+        injection, kwargs = higher_modes_setup
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            relbin = likelihood_class(fiducial_parameters=injection, **kwargs)
+            relbin.log_likelihood_ratio(**dict(injection, chirp_mass=29.0))
+            early = [w for w in caught if "inside the time segment" in str(w.message)]
+            # A system with this chirp mass reaches fmin inside the 1 s segment
+            for _ in range(3):
+                relbin.log_likelihood_ratio(**dict(injection, chirp_mass=90.0))
+            late = [w for w in caught if "inside the time segment" in str(w.message)]
+        assert len(early) == 0
+        assert len(late) == 1
+        assert "chirp mass 90.00 reaches fmin=10 Hz" in str(late[0].message)

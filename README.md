@@ -143,7 +143,7 @@ uv run python Compute_x_and_y.py
 
 ```bash
 # Unit tests only (no LAL required)
-uv run --group test pytest tests/test_math.py -v
+uv run --group test pytest tests/test_math.py tests/test_spline_summary_data.py -v
 
 # Full integration tests (requires lalsuite build)
 uv run --group test-integration pytest tests/test_likelihood.py -v
@@ -152,7 +152,7 @@ uv run --group test-integration pytest tests/test_likelihood.py -v
 uv run --group test-integration pytest tests/ -v
 ```
 
-123 tests total: 37 unit tests covering GS math and binning geometry, and 86 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations.
+153 tests total: 45 unit tests covering GS math, binning geometry and the summary data, and 108 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations.
 
 ---
 

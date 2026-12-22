@@ -17,6 +17,7 @@ from relative_binning import RelativeBinningLikelihood22
 from Spline_summary_data import (
     compute_spline_summary_data_modes,
     set_amplitude_floor,
+    warn_if_template_starts_in_segment,
     warn_if_waveform_starts_in_segment,
 )
 
@@ -233,6 +234,7 @@ class RelativeBinningLikelihoodHM(RelativeBinningLikelihood22):
                 parameters,
                 self.time_on_edge[k] - self.time_shift(parameters, det),
             )
+            warn_if_template_starts_in_segment(self, hlm, parameters, k)
             F_plus, F_cross = self._antenna_pattern(parameters, det)
             # The signal is F_plus h_plus + F_cross h_cross = Re[(F_plus + i F_cross) (h_plus - i h_cross)], with
             # h_plus - i h_cross = sum_lm Y_lm h_lm + Y_l-m h_l-m and h_l-m = (-1)^l conj(h_lm),

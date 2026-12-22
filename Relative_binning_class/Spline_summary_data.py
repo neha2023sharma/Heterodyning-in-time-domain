@@ -41,6 +41,33 @@ def warn_if_waveform_starts_in_segment(waveform, fmin, detector):
         )
 
 
+def warn_if_template_starts_in_segment(likelihood, modes, parameters, detector):
+    """
+    Warn, once per likelihood object, if a template that is tried during sampling starts after
+    the first bin edge, which is the first point of the time array.
+
+    Parameters
+    ----------
+    likelihood : object
+        The likelihood object. Its attribute `template_start_warned` is set after the warning.
+    modes : 1D or 2D array
+        The mode or modes of the template at the bin edges, with the bin edges along the last axis.
+        Modes that vanish at all the bin edges, such as those with odd m for equal masses, are not a late start.
+    parameters : dict
+        The parameters of the template.
+    detector : str
+    """
+    # The first element alone settles nearly every call, and is much faster to check
+    if likelihood.template_start_warned or modes.item(0) != 0 or modes[..., 0].any() or not modes.any():
+        return
+    likelihood.template_start_warned = True
+    warnings.warn(
+        f"A template with chirp mass {parameters['chirp_mass']:.2f} reaches fmin={likelihood.fmin} Hz inside "
+        f"the time segment of {detector} and is zero before that. ln L is inaccurate for such templates; "
+        "use a smaller fmin or a shorter segment. This warning is given once per likelihood object."
+    )
+
+
 def set_amplitude_floor(h22_fiducial, floor=1e-8):
     """
     Return the fiducial mode with its amplitude held at `floor` times the peak
