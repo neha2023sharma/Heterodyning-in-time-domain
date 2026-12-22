@@ -146,8 +146,11 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         )
         return h[0].data.data - 1j * h[1].data.data
 
-    def waveform_22_modes(self, parameters, Time_array, fmin=None, fref=None, dT=1 / 4096.0):
-        """22 mode via IMRPhenomT."""
+    def waveform_22_modes(self, parameters, Time_array, fmin=None, fref=None, dT=1 / 4096.0, truncate=True):
+        """
+        22 mode via IMRPhenomT. If truncate, it is zero before it reaches fmin and after the end of the ringdown,
+        as in the exact likelihood.
+        """
         fmin = fmin if fmin is not None else self.fmin
         fref = fref if fref is not None else self.fref
         chirp_mass = parameters["chirp_mass"]
@@ -159,7 +162,10 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         m1, m2 = chirp_mass_and_mass_ratio_to_component_masses(chirp_mass, mass_ratio)
         t_seq = lal.CreateREAL8Sequence(len(Time_array))
         t_seq.data = Time_array / ((m1 + m2) * lal.MTSUN_SI)
-        h = ls.SimIMRPhenomT_neha_just_modes(
+        generate = (
+            ls.SimIMRPhenomT_neha_just_modes_truncate if truncate else ls.SimIMRPhenomT_neha_just_modes
+        )
+        h = generate(
             m1 * lal.MSUN_SI,
             m2 * lal.MSUN_SI,
             chi_1,
@@ -175,8 +181,8 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         return h.mode.data.data
 
     def waveform_22_modes_fiducial(self, parameters, Time_array, fmin=None, fref=None, dT=1 / 4096.0):
-        """22 mode without theta_jn (fiducial, no spin-weighted harmonics)."""
-        return self.waveform_22_modes(parameters, Time_array, fmin=fmin, fref=fref, dT=dT)
+        """22 mode of the fiducial waveform. It is not truncated, since the ratio to it is needed at all times."""
+        return self.waveform_22_modes(parameters, Time_array, fmin=fmin, fref=fref, dT=dT, truncate=False)
 
     # ------------------------------------------------------------------
     # SNR / data setup
@@ -351,8 +357,9 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         bin_centre_per_detector = {}
         bin_width_per_detector = {}
         for k in self.Detectors_list.keys():
+            # Times relative to the injection. The delay to each detector is added below.
             time_on_edge, number_of_bins, bin_edge_index, bin_centre, bin_width = self.setup_bins(
-                self.Time_array_per_detector["H1"],
+                self.time,
                 self.time_split_per_detector[k],
                 self.epsilon_array_per_detector[k],
             )
@@ -475,7 +482,8 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
     # Likelihood
     # ------------------------------------------------------------------
 
-    def log_likelihood_ratio(self, **parameters):
+    def log_likelihood_ratio(self, parameters=None, **keywords):
+        parameters = self._get_parameters(parameters, keywords)
         log_like = 0
         Y_22 = self.SphericalHarmonics22(
             parameters["theta_jn"], np.pi / 2 - parameters["phase"], 2
@@ -488,8 +496,12 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
 
             h22 = self.waveform_22_modes(
                 parameters,
-                self.time[self.bin_edge_index[k]]
-                - (parameters[self._time_key] - self.injection_parameters[self._time_key]),
+                self.Time_array_per_detector[k][self.bin_edge_index[k]]
+                - (
+                    self._time_delay(parameters, det)
+                    + parameters[self._time_key]
+                    - self.injection_parameters[self._time_key]
+                ),
             )
 
             F_plus, F_cross = self._antenna_pattern(parameters, det)
@@ -585,6 +597,7 @@ class Set_Fiducial_parameters(ExactLikelihoodTimeDomain):
         fmin=10,
         fref=10,
         parameters_to_be_updated=["chirp_mass", "mass_ratio"],
+        frame="geocent",
     ):
         super().__init__(
             time,
@@ -596,15 +609,16 @@ class Set_Fiducial_parameters(ExactLikelihoodTimeDomain):
             Noise,
             fmin,
             fref,
-            frame="geocent",
+            frame=frame,
         )
         self.fiducial_parameters = fiducial_parameters.copy()
         self.priors = priors.copy()
         self.parameters_to_be_updated = parameters_to_be_updated.copy()
 
     def lnlike_scipy_maximize(self, parameters):
-        parameters = self.get_parameter_dictionary_from_list(parameters)
-        return -self.log_likelihood_ratio(**parameters)
+        # The other parameters keep their fiducial values
+        updated_parameters = self.get_parameter_dictionary_from_list(parameters)
+        return -self.log_likelihood_ratio({**self.fiducial_parameters, **updated_parameters})
 
     def get_parameter_list_from_dictionary(self, parameter_dict):
         return [parameter_dict[k] for k in self.parameters_to_be_updated]

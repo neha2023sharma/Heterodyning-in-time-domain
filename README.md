@@ -143,7 +143,7 @@ uv run --group test-integration pytest tests/test_likelihood.py -v
 uv run --group test-integration pytest tests/ -v
 ```
 
-107 tests total: 37 unit tests covering GS math and binning geometry, and 70 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations.
+123 tests total: 37 unit tests covering GS math and binning geometry, and 86 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations.
 
 ---
 

@@ -13,6 +13,7 @@ Run with:
 """
 import sys
 import os
+import bilby
 import numpy as np
 import pytest
 from scipy.linalg import toeplitz, solve_toeplitz
@@ -23,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'ACF_noise_and_
 
 from base import TimeDomainLikelihoodBase
 from exact import ExactLikelihoodTimeDomain
-from relative_binning import RelativeBinningLikelihood22
+from relative_binning import RelativeBinningLikelihood22, Set_Fiducial_parameters
 
 # ---------------------------------------------------------------------------
 # Shared fixtures / helpers
@@ -782,3 +783,85 @@ class TestRelativeBinningH1:
     def test_bin_width_positive(self, relbin_h1):
         for k in DETECTORS:
             assert np.all(relbin_h1.bin_width[k] > 0)
+
+
+# ---------------------------------------------------------------------------
+# Away from the injection, bilby interface, fiducial parameters
+# ---------------------------------------------------------------------------
+
+INJECTION_PARAMS = {"geocent": INJECTION_PARAMS_GEOCENT, "H1": INJECTION_PARAMS_H1}
+
+
+@pytest.fixture(scope="module", params=["geocent", "H1"])
+def exact_and_relbin(request):
+    """Injection parameters, exact and relative likelihood in one frame."""
+    params = INJECTION_PARAMS[request.param]
+    arguments = dict(
+        time=TIME, Detectors_list=DETECTORS, injection_parameters=params.copy(),
+        Data_list={}, x=X, y=Y, Noise=NOISE, frame=request.param,
+    )
+    exact = ExactLikelihoodTimeDomain(**arguments)
+    relbin = RelativeBinningLikelihood22(fiducial_parameters=params.copy(), **arguments)
+    return params, exact, relbin
+
+
+@pytest.mark.parametrize(
+    "key, change", [("ra", 0.05), ("dec", 0.02), ("chirp_mass", 0.02), ("time", 2e-4)]
+)
+def test_relbin_close_to_exact_away_from_injection(exact_and_relbin, key, change):
+    # The arrival times in the detectors depend on the sky position, and the bin centres must
+    # belong to the same times as the data. At the injection neither has an effect.
+    params, exact, relbin = exact_and_relbin
+    key = relbin._time_key if key == "time" else key
+    changed = {**params, key: params[key] + change}
+    assert abs(relbin.log_likelihood_ratio(changed) - exact.log_likelihood_ratio(changed)) < 5
+
+
+def test_templates_are_truncated_as_in_the_exact_likelihood(exact_and_relbin):
+    # The signal starts at 30 Hz within TIME. The fiducial waveform is needed at all times.
+    params, exact, relbin = exact_and_relbin
+    h = exact.waveform(params, TIME, fmin=30, fref=30)
+    assert h[0] == 0 and h[-1] != 0
+    assert np.array_equal(relbin.waveform_22_modes(params, TIME, fmin=30, fref=30) == 0, h == 0)
+    assert np.all(relbin.waveform_22_modes_fiducial(params, TIME, fmin=30, fref=30) != 0)
+
+
+def test_parameters_as_dictionary_keywords_or_state(exact_and_relbin):
+    params, exact, relbin = exact_and_relbin
+    for likelihood in (exact, relbin):
+        value = likelihood.log_likelihood_ratio(params)
+        assert likelihood.log_likelihood_ratio(**params) == value
+        likelihood.parameters.update(params)
+        assert likelihood.log_likelihood_ratio() == value
+        assert likelihood.log_likelihood(params) == value + likelihood.noise_log_likelihood()
+
+
+def test_bilby_sampler_runs(exact_and_relbin, tmp_path):
+    params, _, relbin = exact_and_relbin
+    priors = bilby.core.prior.PriorDict(dict(params))
+    priors["chirp_mass"] = bilby.core.prior.Uniform(
+        params["chirp_mass"] - 0.01, params["chirp_mass"] + 0.01, "chirp_mass"
+    )
+    result = bilby.run_sampler(
+        relbin, priors, sampler="dynesty", nlive=30, dlogz=1.0, sample="acceptance-walk", naccept=3,
+        outdir=str(tmp_path), label="test", resume=False, plot=False, save=False,
+    )
+    assert abs(result.posterior["chirp_mass"].mean() - params["chirp_mass"]) < 0.003
+
+
+@pytest.mark.parametrize("frame", ["geocent", "H1"])
+def test_fiducial_parameters_are_optimized(frame):
+    params = INJECTION_PARAMS[frame]
+    priors = bilby.core.prior.PriorDict(dict(params))
+    priors["chirp_mass"] = bilby.core.prior.Uniform(
+        params["chirp_mass"] - 0.05, params["chirp_mass"] + 0.05, "chirp_mass"
+    )
+    optimizer = Set_Fiducial_parameters(
+        time=TIME, Detectors_list=DETECTORS,
+        fiducial_parameters={**params, "chirp_mass": params["chirp_mass"] + 0.03},
+        injection_parameters=params.copy(), Data_list={}, x=X, y=Y, Noise=NOISE,
+        priors=priors, parameters_to_be_updated=["chirp_mass"], frame=frame,
+    )
+    optimized = optimizer.optimize_fiducial_parameters(iterations=1)
+    assert abs(optimized["chirp_mass"] - params["chirp_mass"]) < 1e-3
+    assert optimized["ra"] == params["ra"]
