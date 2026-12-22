@@ -124,5 +124,13 @@ class TimeDomainLikelihoodBase(bilby.Likelihood):
             )
         return self.noise_log_likelihood_value
 
-    def log_likelihood(self, **parameters):
-        return self.log_likelihood_ratio(**parameters) + self.noise_log_likelihood()
+    def _get_parameters(self, parameters, keywords):
+        """
+        Parameters of a likelihood call, given as a dict (bilby >= 2.7), as keywords, or in self.parameters (older bilby).
+        """
+        if parameters is None and not keywords:
+            return self.parameters
+        return {**(parameters or {}), **keywords}
+
+    def log_likelihood(self, parameters=None, **keywords):
+        return self.log_likelihood_ratio(parameters, **keywords) + self.noise_log_likelihood()

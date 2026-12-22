@@ -14,7 +14,7 @@ This code accompanies the paper:
 
 Standard time-domain matched filtering requires evaluating the likelihood as an inner product `<d | h>` of strain data `d` against a template `h` via `C⁻¹`, the inverse noise covariance. For stationary Gaussian noise this is a symmetric Toeplitz matrix, inverted efficiently in O(N log N) via the **Gohberg–Semencul (GS) formula**.
 
-**Relative binning** (heterodyning) reduces the cost of repeated likelihood evaluations during parameter estimation. Rather than re-evaluating `h` at every time sample, the waveform ratio `r(t) = h_test(t) / h_fiducial(t)` is approximated as piecewise linear within frequency-adaptive time bins. Pre-computed **summary data** (A₀, A₁, B₀–B₃) absorb the expensive C⁻¹ operations at construction time, leaving each likelihood call as a cheap dot product over O(N_bins) ≪ O(N) terms.
+**Relative binning** (heterodyning) reduces the cost of repeated likelihood evaluations during parameter estimation. Rather than re-evaluating `h` at every time sample, the waveform ratio `r(t) = h_test(t) / h_fiducial(t)` is interpolated between the edges of frequency-adaptive time bins, with cubic splines by default (`spline_degree=1` gives the piecewise-linear ratio of the paper). Pre-computed **summary data** absorb the expensive C⁻¹ operations at construction time, leaving each likelihood call as a cheap dot product over O(N_bins) ≪ O(N) terms.
 
 The binning strategy, including bin placement criteria, is described in [arXiv:1806.08792](https://arxiv.org/abs/1806.08792) and [arXiv:2601.11239](https://arxiv.org/abs/2601.11239).
 
@@ -27,6 +27,8 @@ Relative_binning_class/
     base.py                  # Shared base class (GS solver, binning, SNR)
     exact.py                 # Exact time-domain likelihood
     relative_binning.py      # Relative-binning likelihood (22 mode)
+    Relative_HM.py           # Relative-binning likelihood with higher modes
+    Spline_summary_data.py   # Summary data for the spline interpolation of r(t)
     Exact_H1_frame.py        # Backward-compatible alias
     Exact_geocent_time.py    # Backward-compatible alias
     Relative_22_H1_frame.py  # Backward-compatible alias
@@ -53,6 +55,7 @@ scripts/
 tests/
     test_math.py             # Unit tests (no LAL): GS math, binning geometry
     test_likelihood.py       # Integration tests: full likelihood end-to-end
+    test_spline_summary_data.py  # Unit tests (no LAL): summary data against direct sums
     conftest.py              # Sets DYLD_LIBRARY_PATH for lal shared libs
 ```
 
@@ -89,6 +92,12 @@ snr_dict, network_snr, *_ = likelihood.compute_SNR_TD_and_waveform_data()
 Backward-compatible class names are preserved:
 - `RelativeBinningTimeDomainH1detectorframe` → `frame='H1'`
 - `RelativeBinningTimeDomainGeocentTimeFrame` → `frame='geocent'`
+
+The ratio to the fiducial waveform is interpolated between the bin edges with splines of degree `spline_degree` (default 3, from 1 to 5).
+
+### `RelativeBinningLikelihoodHM` (`Relative_HM.py`)
+
+Relative binning with the modes (2, 2), (2, 1), (3, 3), (4, 4) and (5, 5) of IMRPhenomTHM. It takes the same arguments as `RelativeBinningLikelihood22`, and `modes_to_activate` to choose the modes, for example `modes_to_activate=[(2, 2), (3, 3)]`. The ratio is interpolated separately for each mode. `RelativeBinningTimeDomainHMH1detectorframe` and `RelativeBinningTimeDomainHMGeocentTimeFrame` set `frame` to `'H1'` and `'geocent'`.
 
 ### `ExactLikelihoodTimeDomain` (`exact.py`)
 
@@ -134,7 +143,7 @@ uv run python Compute_x_and_y.py
 
 ```bash
 # Unit tests only (no LAL required)
-uv run --group test pytest tests/test_math.py -v
+uv run --group test pytest tests/test_math.py tests/test_spline_summary_data.py -v
 
 # Full integration tests (requires lalsuite build)
 uv run --group test-integration pytest tests/test_likelihood.py -v
@@ -143,7 +152,9 @@ uv run --group test-integration pytest tests/test_likelihood.py -v
 uv run --group test-integration pytest tests/ -v
 ```
 
-107 tests total: 37 unit tests covering GS math and binning geometry, and 70 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations.
+153 tests total: 45 unit tests covering GS math, binning geometry and the summary data, and 108 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations.
+
+The scripts in `tests/regression` compare the relative likelihoods with the exact one and with earlier commits, and are run one by one.
 
 ---
 
@@ -183,11 +194,11 @@ The log-likelihood ratio takes the form
 
 $$\ln \mathcal{L}(\theta) - \ln \mathcal{L}_n = \langle d \,|\, h(\theta) \rangle - \frac{1}{2}\langle h(\theta) \,|\, h(\theta) \rangle$$
 
-where the inner product $\langle a \,|\, b \rangle = a^\top C^{-1} b$ is computed via the GS formula. In relative binning, the waveform ratio $r(t) = h_\text{test}(t)/h_\text{fid}(t)$ is approximated as piecewise linear over $N_\text{bins}$ time bins, and the inner products reduce to
+where the inner product $\langle a \,|\, b \rangle = a^\top C^{-1} b$ is computed via the GS formula. In relative binning, the waveform ratio $r(t) = h_\text{test}(t)/h_\text{fid}(t)$ is interpolated with splines between its values $r_j$ at the edges of $N_\text{bins}$ time bins, and the inner products reduce to
 
-$$\langle d \,|\, h \rangle \approx r_0^\top A_0 + r_1^\top A_1, \qquad \langle h \,|\, h \rangle \approx r_0^\top B_0 r_0 + \ldots$$
+$$\langle d \,|\, h \rangle \approx \sum_j A_j r_j, \qquad \langle h \,|\, h \rangle \approx \sum_{ij} r_i B_{ij} r_j$$
 
-where $A_0, A_1, B_0$–$B_3$ are the **summary data** pre-computed once from the fiducial waveform and the noise covariance.
+where $A$ and $B$ are the **summary data** pre-computed once from the fiducial waveform and the noise covariance (see `Spline_summary_data.py`, also for the inner product with $h^*$).
 
 ---
 
