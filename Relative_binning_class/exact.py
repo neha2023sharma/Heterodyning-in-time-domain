@@ -8,11 +8,9 @@ A single class parameterised by `frame`:
   frame='H1'       → time delays relative to H1 detector, samples H1_time
 """
 import numpy as np
-import lalsimulation as ls
-import lal
-from bilby.gw.conversion import chirp_mass_and_mass_ratio_to_component_masses
 
 from base import TimeDomainLikelihoodBase
+from Waveform_backends import get_waveform_backend
 
 
 class ExactLikelihoodTimeDomain(TimeDomainLikelihoodBase):
@@ -38,6 +36,8 @@ class ExactLikelihoodTimeDomain(TimeDomainLikelihoodBase):
     modes_to_activate : list of (l, m) tuples
     frame : {'geocent', 'H1'}
         Reference frame for the arrival time parameter.
+    waveform_backend : {'phenomxpy', 'lalsimulation'}
+        Code that generates the waveforms, see Waveform_backends.py.
     """
 
     def __init__(
@@ -53,12 +53,14 @@ class ExactLikelihoodTimeDomain(TimeDomainLikelihoodBase):
         fref=10,
         modes_to_activate=[(2, 2)],
         frame="geocent",
+        waveform_backend="phenomxpy",
     ):
         super().__init__()
         if frame not in ("geocent", "H1"):
             raise ValueError(f"frame must be 'geocent' or 'H1', got {frame!r}")
         self.frame = frame
         self._time_key = "geocent_time" if frame == "geocent" else "H1_time"
+        self.waveform_backend = get_waveform_backend(waveform_backend)
 
         self.time = time
         self.Detectors_list = Detectors_list
@@ -72,7 +74,6 @@ class ExactLikelihoodTimeDomain(TimeDomainLikelihoodBase):
         self.fmin = fmin
         self.fref = fref
 
-        self.create_lalparams_with_modes()
         self.compute_SNR_TD_and_waveform_data()
 
     # ------------------------------------------------------------------
@@ -83,33 +84,9 @@ class ExactLikelihoodTimeDomain(TimeDomainLikelihoodBase):
         """Return complex time-domain waveform (h+ - i hx) for given parameters."""
         fmin = fmin if fmin is not None else self.fmin
         fref = fref if fref is not None else self.fref
-
-        chirp_mass = parameters["chirp_mass"]
-        mass_ratio = parameters["mass_ratio"]
-        chi_1 = parameters["chi_1"]
-        chi_2 = parameters["chi_2"]
-        luminosity_distance = parameters["luminosity_distance"]
-        theta_jn = parameters["theta_jn"]
-        phase = parameters["phase"]
-
-        m1, m2 = chirp_mass_and_mass_ratio_to_component_masses(chirp_mass, mass_ratio)
-        t_seq = lal.CreateREAL8Sequence(len(Time_array))
-        t_seq.data = Time_array / ((m1 + m2) * lal.MTSUN_SI)
-        h = ls.SimIMRPhenomTHM_neha_truncate(
-            m1 * lal.MSUN_SI,
-            m2 * lal.MSUN_SI,
-            chi_1,
-            chi_2,
-            luminosity_distance * 1e6 * lal.PC_SI,
-            theta_jn,
-            dT,
-            fmin,
-            fref,
-            phase,
-            t_seq,
-            self.lalParams,
+        return self.waveform_backend.strain(
+            parameters, Time_array, fmin, fref, dT, modes=self.modes_to_activate
         )
-        return h[0].data.data - 1j * h[1].data.data
 
     # ------------------------------------------------------------------
     # SNR / data setup (called once at construction)

@@ -27,6 +27,7 @@ Relative_binning_class/
     base.py                  # Shared base class (GS solver, binning, SNR)
     exact.py                 # Exact time-domain likelihood
     relative_binning.py      # Relative-binning likelihood (22 mode)
+    Waveform_backends.py     # IMRPhenomT waveforms from phenomxpy or lalsimulation
     Exact_H1_frame.py        # Backward-compatible alias
     Exact_geocent_time.py    # Backward-compatible alias
     Relative_22_H1_frame.py  # Backward-compatible alias
@@ -48,11 +49,13 @@ Notebooks/
     Comparison_between_various_waveform_models.ipynb
 
 scripts/
-    build_lal_wheels.sh      # Build custom lalsuite fork + wire into uv env
+    build_lal_wheels.sh      # Build custom lalsuite fork + wire into uv env (optional)
 
 tests/
     test_math.py             # Unit tests (no LAL): GS math, binning geometry
     test_likelihood.py       # Integration tests: full likelihood end-to-end
+    test_waveform_backends.py    # Tests of both waveform backends
+    compare_*.py, recover_injection.py    # Longer comparisons of the backends, run as scripts
     conftest.py              # Sets DYLD_LIBRARY_PATH for lal shared libs
 ```
 
@@ -96,6 +99,21 @@ Exact (non-approximated) time-domain likelihood. Same interface, no `fiducial_pa
 
 ---
 
+## Waveforms
+
+The likelihood classes use IMRPhenomT and IMRPhenomTHM. The argument `waveform_backend` selects the code that generates them:
+
+| `waveform_backend` | Code | Installation |
+|---|---|---|
+| `"phenomxpy"` (default) | [phenomxpy](https://gitlab.com/imrphenom-dev/phenomxpy) | `pip install phenomxpy` |
+| `"lalsimulation"` | [Custom lalsuite fork](https://github.com/neha2023sharma/lalsuite/blob/a13e410022d5db89c64983c2bf9c1c1da54f7cdb/lalsimulation/lib/LALSimIMRPhenomTHM.c#L794) | `scripts/build_lal_wheels.sh`. A standard lalsuite does not have the functions needed. |
+
+- **Use one backend per analysis.** The two define the reference phase differently, by an amount that depends on the masses and spins. The data (injection), the fiducial waveform and the templates must come from the same one, including in `Set_Fiducial_parameters`. At the same `phase` the log likelihoods of the two are different, but the difference is a shift in `phase`.
+- **`fref` must not be below `fmin`** with phenomxpy.
+- **Import order:** the classes make phenomxpy use one thread, which is much faster for the few hundred times at the bin edges. This has no effect if phenomxpy was imported before them. In that case, set the environment variable `NUMBA_USE_PARALLEL=0`.
+
+---
+
 ## Installation
 
 ### Dependencies
@@ -103,21 +121,22 @@ Exact (non-approximated) time-domain likelihood. Same interface, no `fiducial_pa
 - Python ≥ 3.10
 - [bilby](https://github.com/bilby-dev/bilby) ≥ 2.3
 - [pycbc](https://pycbc.org) ≥ 2.3
-- A custom fork of **lalsuite** with the `IMRPhenomT_neha` waveform functions (not on PyPI — see below)
+- [phenomxpy](https://gitlab.com/imrphenom-dev/phenomxpy) for the default waveforms
+- Only for `waveform_backend="lalsimulation"`: a custom fork of **lalsuite** with the `IMRPhenomT_neha` waveform functions (not on PyPI, see below)
 
-### 1. Build the custom lalsuite fork
+### 1. Install Python dependencies
+
+```bash
+uv sync --group test-integration
+```
+
+### 2. Build the custom lalsuite fork (optional)
 
 ```bash
 bash scripts/build_lal_wheels.sh
 ```
 
-This clones the fork, builds `lal` and `lalsimulation` via autotools, and wires them into the `uv` virtual environment via a `.pth` file. It also generates `tests/conftest.py` with the correct `DYLD_LIBRARY_PATH`.
-
-### 2. Install Python dependencies
-
-```bash
-uv sync --group test-integration
-```
+This clones the fork, builds `lal` and `lalsimulation` via autotools, and wires them into the `uv` virtual environment via a `.pth` file. It also generates `tests/conftest.py` with the correct `DYLD_LIBRARY_PATH`. It is needed only for `waveform_backend="lalsimulation"`.
 
 ### 3. Pre-compute GS vectors (optional — pre-computed file included)
 
@@ -136,14 +155,17 @@ uv run python Compute_x_and_y.py
 # Unit tests only (no LAL required)
 uv run --group test pytest tests/test_math.py -v
 
-# Full integration tests (requires lalsuite build)
+# Full integration tests, with the default waveforms from phenomxpy
 uv run --group test-integration pytest tests/test_likelihood.py -v
+
+# Both waveform backends. The tests with lalsimulation are skipped without the lalsuite build
+uv run --group test-integration pytest tests/test_waveform_backends.py -v
 
 # Everything
 uv run --group test-integration pytest tests/ -v
 ```
 
-123 tests total: 37 unit tests covering GS math and binning geometry, and 86 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations.
+139 tests total: 37 unit tests covering GS math and binning geometry, 86 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations, and 16 tests of the waveform backends.
 
 ---
 

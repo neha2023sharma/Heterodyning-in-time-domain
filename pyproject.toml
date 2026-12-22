@@ -12,16 +12,17 @@ test = [
     "pytest>=8.0",
 ]
 
-# Full integration tests — requires lal + lalsimulation installed separately.
-# Build them first: bash scripts/build_lal_wheels.sh
-# That script also runs `uv pip install lal-wheels/*.whl` at the end.
-# Run with: uv run --group test-integration pytest tests/test_likelihood.py -v
+# Full integration tests, with the waveforms from phenomxpy.
+# Run with: uv run --group test-integration pytest tests/ -v
+# The tests with waveform_backend="lalsimulation" also need the modified lal + lalsimulation,
+# installed separately with: bash scripts/build_lal_wheels.sh
 test-integration = [
     { include-group = "test" },
     "bilby>=2.3",
     "pycbc>=2.3",
-    # lal and lalsimulation are NOT listed here because they are not on PyPI.
-    # They are installed from local wheels by scripts/build_lal_wheels.sh.
+    "phenomxpy>=2.3",
+    # The modified lal and lalsimulation are NOT listed here because they are not on PyPI.
+    # They are built by scripts/build_lal_wheels.sh.
 ]
 
 [tool.pytest.ini_options]

@@ -79,6 +79,7 @@ Likelihood_obj = RelativeBinningTimeDomainH1detectorframe(
     Noise = Noise,
     fmin=10,
     fref=20,
+    waveform_backend="phenomxpy",  # or "lalsimulation", which needs the modified lalsuite
     epsilon_array_per_detector=epsilon,
     spacing=spacing,
     spacing_times=spacing_times
@@ -164,6 +165,7 @@ Maximum_likelihood_parameters_obj = Set_Fiducial_parameters(
     fmin=10,
     fref=20,
     frame="H1",
+    waveform_backend="phenomxpy",  # or "lalsimulation", which needs the modified lalsuite
 )
 
 new_fiducial_parameters = (
@@ -186,6 +188,7 @@ Likelihood_obj = RelativeBinningTimeDomainH1detectorframe(
     Noise = Noise,
     fmin=10,
     fref=20,
+    waveform_backend="phenomxpy",  # or "lalsimulation", which needs the modified lalsuite
     epsilon_array_per_detector=epsilon,
     spacing=spacing,
     spacing_times=spacing_times

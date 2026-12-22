@@ -8,13 +8,11 @@ A single class parameterised by `frame`:
   frame='H1'       → time delays relative to H1 detector, samples H1_time
 """
 import numpy as np
-import lalsimulation as ls
-import lal
-from bilby.gw.conversion import chirp_mass_and_mass_ratio_to_component_masses
 from scipy.optimize import differential_evolution
 
 from base import TimeDomainLikelihoodBase
 from exact import ExactLikelihoodTimeDomain
+from Waveform_backends import get_waveform_backend
 
 
 class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
@@ -40,6 +38,8 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
     time_split_per_detector : dict
     priors : dict or None
     frame : {'geocent', 'H1'}
+    waveform_backend : {'phenomxpy', 'lalsimulation'}
+        Code that generates the waveforms, see Waveform_backends.py.
     """
 
     def __init__(
@@ -64,12 +64,14 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         time_split_per_detector={"H1": -0.02, "L1": -0.02, "V1": -0.1},
         priors=None,
         frame="geocent",
+        waveform_backend="phenomxpy",
     ):
         super().__init__()
         if frame not in ("geocent", "H1"):
             raise ValueError(f"frame must be 'geocent' or 'H1', got {frame!r}")
         self.frame = frame
         self._time_key = "geocent_time" if frame == "geocent" else "H1_time"
+        self.waveform_backend = get_waveform_backend(waveform_backend)
 
         self.gamma = np.array([5 / 8, 3 / 8, 1 / 4, -3 / 8])
         self.chi = 1
@@ -120,31 +122,7 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         """Full (h+ - i hx) waveform via IMRPhenomT."""
         fmin = fmin if fmin is not None else self.fmin
         fref = fref if fref is not None else self.fref
-        chirp_mass = parameters["chirp_mass"]
-        mass_ratio = parameters["mass_ratio"]
-        chi_1 = parameters["chi_1"]
-        chi_2 = parameters["chi_2"]
-        luminosity_distance = parameters["luminosity_distance"]
-        theta_jn = parameters["theta_jn"]
-        phase = parameters["phase"]
-        m1, m2 = chirp_mass_and_mass_ratio_to_component_masses(chirp_mass, mass_ratio)
-        t_seq = lal.CreateREAL8Sequence(len(Time_array))
-        t_seq.data = Time_array / ((m1 + m2) * lal.MTSUN_SI)
-        h = ls.SimIMRPhenomT_neha_truncate(
-            m1 * lal.MSUN_SI,
-            m2 * lal.MSUN_SI,
-            chi_1,
-            chi_2,
-            luminosity_distance * 1e6 * lal.PC_SI,
-            theta_jn,
-            dT,
-            fmin,
-            fref,
-            phase,
-            t_seq,
-            None,
-        )
-        return h[0].data.data - 1j * h[1].data.data
+        return self.waveform_backend.strain(parameters, Time_array, fmin, fref, dT)
 
     def waveform_22_modes(self, parameters, Time_array, fmin=None, fref=None, dT=1 / 4096.0, truncate=True):
         """
@@ -153,32 +131,9 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         """
         fmin = fmin if fmin is not None else self.fmin
         fref = fref if fref is not None else self.fref
-        chirp_mass = parameters["chirp_mass"]
-        mass_ratio = parameters["mass_ratio"]
-        chi_1 = parameters["chi_1"]
-        chi_2 = parameters["chi_2"]
-        luminosity_distance = parameters["luminosity_distance"]
-        phase = parameters["phase"]
-        m1, m2 = chirp_mass_and_mass_ratio_to_component_masses(chirp_mass, mass_ratio)
-        t_seq = lal.CreateREAL8Sequence(len(Time_array))
-        t_seq.data = Time_array / ((m1 + m2) * lal.MTSUN_SI)
-        generate = (
-            ls.SimIMRPhenomT_neha_just_modes_truncate if truncate else ls.SimIMRPhenomT_neha_just_modes
+        return self.waveform_backend.mode_22(
+            parameters, Time_array, fmin, fref, dT, truncate=truncate
         )
-        h = generate(
-            m1 * lal.MSUN_SI,
-            m2 * lal.MSUN_SI,
-            chi_1,
-            chi_2,
-            luminosity_distance * 1e6 * lal.PC_SI,
-            dT,
-            fmin,
-            fref,
-            phase,
-            t_seq,
-            None,
-        )
-        return h.mode.data.data
 
     def waveform_22_modes_fiducial(self, parameters, Time_array, fmin=None, fref=None, dT=1 / 4096.0):
         """22 mode of the fiducial waveform. It is not truncated, since the ratio to it is needed at all times."""
@@ -598,6 +553,7 @@ class Set_Fiducial_parameters(ExactLikelihoodTimeDomain):
         fref=10,
         parameters_to_be_updated=["chirp_mass", "mass_ratio"],
         frame="geocent",
+        waveform_backend="phenomxpy",
     ):
         super().__init__(
             time,
@@ -610,6 +566,7 @@ class Set_Fiducial_parameters(ExactLikelihoodTimeDomain):
             fmin,
             fref,
             frame=frame,
+            waveform_backend=waveform_backend,
         )
         self.fiducial_parameters = fiducial_parameters.copy()
         self.priors = priors.copy()
