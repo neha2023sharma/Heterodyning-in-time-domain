@@ -182,8 +182,9 @@ class ExactLikelihoodTimeDomain(TimeDomainLikelihoodBase):
     # Likelihood
     # ------------------------------------------------------------------
 
-    def log_likelihood_ratio(self, **parameters):
+    def log_likelihood_ratio(self, parameters=None, **keywords):
         """Exact log-likelihood ratio ln L(d|θ) - ln L(d|noise)."""
+        parameters = self._get_parameters(parameters, keywords)
         log_like = 0.0
         for k, det in self.Detectors_list.items():
             t_delay = self._time_delay(parameters, det)

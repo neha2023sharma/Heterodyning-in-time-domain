@@ -163,6 +163,7 @@ Maximum_likelihood_parameters_obj = Set_Fiducial_parameters(
     priors = priors,
     fmin=10,
     fref=20,
+    frame="H1",
 )
 
 new_fiducial_parameters = (
@@ -194,8 +195,7 @@ Likelihood_obj = RelativeBinningTimeDomainH1detectorframe(
 SNR, Network_SNR = Likelihood_obj.compute_SNR_TD_and_waveform_data()[0:2]
 print("SNR, Network SNR : ", SNR, Network_SNR)
 print("Fiducial_parameters : ", Likelihood_obj.fiducial_parameters)
-Likelihood_obj.parameters.update(fiducial_parameters)
-print("Fiducial Likelihood : ", Likelihood_obj.log_likelihood_ratio())
+print("Fiducial Likelihood : ", Likelihood_obj.log_likelihood_ratio(fiducial_parameters))
 print("Injection_parameters : ", Likelihood_obj.injection_parameters)
 print("Number of bins : ",Likelihood_obj.number_of_bins)
 print("Fiducial waveform : ", Likelihood_obj.h22_fiducial)

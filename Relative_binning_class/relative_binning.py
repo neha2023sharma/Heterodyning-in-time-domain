@@ -351,8 +351,9 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         bin_centre_per_detector = {}
         bin_width_per_detector = {}
         for k in self.Detectors_list.keys():
+            # Times relative to the injection. The delay to each detector is added below.
             time_on_edge, number_of_bins, bin_edge_index, bin_centre, bin_width = self.setup_bins(
-                self.Time_array_per_detector["H1"],
+                self.time,
                 self.time_split_per_detector[k],
                 self.epsilon_array_per_detector[k],
             )
@@ -475,7 +476,8 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
     # Likelihood
     # ------------------------------------------------------------------
 
-    def log_likelihood_ratio(self, **parameters):
+    def log_likelihood_ratio(self, parameters=None, **keywords):
+        parameters = self._get_parameters(parameters, keywords)
         log_like = 0
         Y_22 = self.SphericalHarmonics22(
             parameters["theta_jn"], np.pi / 2 - parameters["phase"], 2
@@ -488,8 +490,12 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
 
             h22 = self.waveform_22_modes(
                 parameters,
-                self.time[self.bin_edge_index[k]]
-                - (parameters[self._time_key] - self.injection_parameters[self._time_key]),
+                self.Time_array_per_detector[k][self.bin_edge_index[k]]
+                - (
+                    self._time_delay(parameters, det)
+                    + parameters[self._time_key]
+                    - self.injection_parameters[self._time_key]
+                ),
             )
 
             F_plus, F_cross = self._antenna_pattern(parameters, det)
@@ -585,6 +591,7 @@ class Set_Fiducial_parameters(ExactLikelihoodTimeDomain):
         fmin=10,
         fref=10,
         parameters_to_be_updated=["chirp_mass", "mass_ratio"],
+        frame="geocent",
     ):
         super().__init__(
             time,
@@ -596,15 +603,16 @@ class Set_Fiducial_parameters(ExactLikelihoodTimeDomain):
             Noise,
             fmin,
             fref,
-            frame="geocent",
+            frame=frame,
         )
         self.fiducial_parameters = fiducial_parameters.copy()
         self.priors = priors.copy()
         self.parameters_to_be_updated = parameters_to_be_updated.copy()
 
     def lnlike_scipy_maximize(self, parameters):
-        parameters = self.get_parameter_dictionary_from_list(parameters)
-        return -self.log_likelihood_ratio(**parameters)
+        # The other parameters keep their fiducial values
+        updated_parameters = self.get_parameter_dictionary_from_list(parameters)
+        return -self.log_likelihood_ratio({**self.fiducial_parameters, **updated_parameters})
 
     def get_parameter_list_from_dictionary(self, parameter_dict):
         return [parameter_dict[k] for k in self.parameters_to_be_updated]
