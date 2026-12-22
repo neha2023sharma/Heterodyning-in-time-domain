@@ -817,6 +817,15 @@ def test_relbin_close_to_exact_away_from_injection(exact_and_relbin, key, change
     assert abs(relbin.log_likelihood_ratio(changed) - exact.log_likelihood_ratio(changed)) < 5
 
 
+def test_templates_are_truncated_as_in_the_exact_likelihood(exact_and_relbin):
+    # The signal starts at 30 Hz within TIME. The fiducial waveform is needed at all times.
+    params, exact, relbin = exact_and_relbin
+    h = exact.waveform(params, TIME, fmin=30, fref=30)
+    assert h[0] == 0 and h[-1] != 0
+    assert np.array_equal(relbin.waveform_22_modes(params, TIME, fmin=30, fref=30) == 0, h == 0)
+    assert np.all(relbin.waveform_22_modes_fiducial(params, TIME, fmin=30, fref=30) != 0)
+
+
 def test_parameters_as_dictionary_keywords_or_state(exact_and_relbin):
     params, exact, relbin = exact_and_relbin
     for likelihood in (exact, relbin):

@@ -146,8 +146,11 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         )
         return h[0].data.data - 1j * h[1].data.data
 
-    def waveform_22_modes(self, parameters, Time_array, fmin=None, fref=None, dT=1 / 4096.0):
-        """22 mode via IMRPhenomT."""
+    def waveform_22_modes(self, parameters, Time_array, fmin=None, fref=None, dT=1 / 4096.0, truncate=True):
+        """
+        22 mode via IMRPhenomT. If truncate, it is zero before it reaches fmin and after the end of the ringdown,
+        as in the exact likelihood.
+        """
         fmin = fmin if fmin is not None else self.fmin
         fref = fref if fref is not None else self.fref
         chirp_mass = parameters["chirp_mass"]
@@ -159,7 +162,10 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         m1, m2 = chirp_mass_and_mass_ratio_to_component_masses(chirp_mass, mass_ratio)
         t_seq = lal.CreateREAL8Sequence(len(Time_array))
         t_seq.data = Time_array / ((m1 + m2) * lal.MTSUN_SI)
-        h = ls.SimIMRPhenomT_neha_just_modes(
+        generate = (
+            ls.SimIMRPhenomT_neha_just_modes_truncate if truncate else ls.SimIMRPhenomT_neha_just_modes
+        )
+        h = generate(
             m1 * lal.MSUN_SI,
             m2 * lal.MSUN_SI,
             chi_1,
@@ -175,8 +181,8 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         return h.mode.data.data
 
     def waveform_22_modes_fiducial(self, parameters, Time_array, fmin=None, fref=None, dT=1 / 4096.0):
-        """22 mode without theta_jn (fiducial, no spin-weighted harmonics)."""
-        return self.waveform_22_modes(parameters, Time_array, fmin=fmin, fref=fref, dT=dT)
+        """22 mode of the fiducial waveform. It is not truncated, since the ratio to it is needed at all times."""
+        return self.waveform_22_modes(parameters, Time_array, fmin=fmin, fref=fref, dT=dT, truncate=False)
 
     # ------------------------------------------------------------------
     # SNR / data setup
