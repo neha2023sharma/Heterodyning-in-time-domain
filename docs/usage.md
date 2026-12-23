@@ -48,7 +48,7 @@ likelihood = RelativeBinningTimeDomainGravitationalWaveTransient(
 likelihood.log_likelihood_ratio(parameters)
 ```
 
-The scripts in `Examples` run the full parameter estimation.
+The scripts in `examples` run the full parameter estimation.
 
 ## Things to know
 
