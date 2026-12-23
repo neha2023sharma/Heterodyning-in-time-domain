@@ -1,28 +1,26 @@
-[project]
-name = "heterodyning-in-time-domain"
-version = "0.1.0"
-requires-python = ">=3.10"
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
 
-[dependency-groups]
-# Pure-math unit tests — no LAL required.
-# Run with: uv run --group test pytest tests/test_math.py -v
-test = [
+[project]
+name = "heterodyning-td"
+version = "0.2.0"
+description = "Time-domain gravitational-wave likelihoods with relative binning, built on bilby"
+requires-python = ">=3.10"
+dependencies = [
     "numpy>=1.26",
     "scipy>=1.12",
-    "pytest>=8.0",
+    # The version of bilby that this package was written for
+    "bilby @ git+https://github.com/bilby-dev/bilby@8ee582ac16e4d77edbb9cf1955c3870fb6a8623c",
+    "phenomxpy>=2.3",
 ]
 
-# Full integration tests — requires lal + lalsimulation installed separately.
-# Build them first: bash scripts/build_lal_wheels.sh
-# That script also runs `uv pip install lal-wheels/*.whl` at the end.
-# Run with: uv run --group test-integration pytest tests/test_likelihood.py -v
-test-integration = [
-    { include-group = "test" },
-    "bilby>=2.3",
-    "pycbc>=2.3",
-    # lal and lalsimulation are NOT listed here because they are not on PyPI.
-    # They are installed from local wheels by scripts/build_lal_wheels.sh.
-]
+[dependency-groups]
+test = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+include = ["heterodyning_td*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["test"]
+python_files = ["*_test.py"]
