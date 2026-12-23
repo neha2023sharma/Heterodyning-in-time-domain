@@ -120,6 +120,7 @@ The likelihood classes use IMRPhenomT and IMRPhenomTHM. The argument `waveform_b
 - **Use one backend per analysis.** The two define the reference phase differently, by an amount that depends on the masses and spins. The data (injection), the fiducial waveform and the templates must come from the same one, including in `Set_Fiducial_parameters`. At the same `phase` the log likelihoods of the two are different, but the difference is a shift in `phase`.
 - **`fref` must not be below `fmin`** with phenomxpy.
 - **Import order:** the classes make phenomxpy use one thread, which is much faster for the few hundred times at the bin edges. This has no effect if phenomxpy was imported before them. In that case, set the environment variable `NUMBA_USE_PARALLEL=0`.
+- **Speed:** phenomxpy sets up each new set of masses and spins in Python. A relative-binning likelihood call with three detectors takes about 0.3 ms longer than with lalsimulation for the (2, 2) mode (1.15 instead of 0.87 ms), and 1.2 ms longer for all five modes (1.6 instead of 0.4 ms). For long runs with `RelativeBinningLikelihoodHM`, consider `"lalsimulation"`.
 
 ---
 
