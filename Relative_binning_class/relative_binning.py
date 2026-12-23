@@ -12,6 +12,12 @@ from scipy.optimize import differential_evolution
 
 from base import TimeDomainLikelihoodBase
 from exact import ExactLikelihoodTimeDomain
+from Spline_summary_data import (
+    compute_spline_summary_data,
+    set_amplitude_floor,
+    warn_if_template_starts_in_segment,
+    warn_if_waveform_starts_in_segment,
+)
 from Waveform_backends import get_waveform_backend
 
 
@@ -38,6 +44,9 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
     time_split_per_detector : dict
     priors : dict or None
     frame : {'geocent', 'H1'}
+    spline_degree : int
+        Degree, from 1 to 5, of the spline that interpolates the ratio of the 22 mode to the
+        fiducial one between the bin edges. Degree 1 is linear interpolation in each bin.
     waveform_backend : {'phenomxpy', 'lalsimulation'}
         Code that generates the waveforms, see Waveform_backends.py.
     """
@@ -64,6 +73,7 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         time_split_per_detector={"H1": -0.02, "L1": -0.02, "V1": -0.1},
         priors=None,
         frame="geocent",
+        spline_degree=3,
         waveform_backend="phenomxpy",
     ):
         super().__init__()
@@ -91,6 +101,8 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
         self.y = y
         self.fmin = fmin
         self.fref = fref
+        self.spline_degree = spline_degree
+        self.template_start_warned = False
         self._Data_list = Data_list if Data_list else {}
 
         self.compute_SNR_TD_and_waveform_data()
@@ -335,81 +347,25 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
     # ------------------------------------------------------------------
 
     def Summary_data(self):
+        """
+        Computes summary data, given fiducial waveform and time bins. This needs to be calculated only once per PE.
+        See Spline_summary_data.py for the definitions.
+        """
         Summary_data_dict = {}
+        h22_fiducial_on_edge = {}
         for k in self.Detectors_list.keys():
-            time_diff_arr = np.zeros_like(self.Time_array_per_detector[k], dtype=float)
-            for i in range(self.number_of_bins[k]):
-                start_index = self.bin_edge_index[k][i]
-                end_index = self.bin_edge_index[k][i + 1]
-                time_diff_arr[start_index:end_index] = (
-                    self.Time_array_per_detector[k][start_index:end_index]
-                    - self.bin_centre[k][i]
-                )
-
-            data_times_C_inv_times_h22 = self.data_times_C_inv[k] * self.h22_fiducial[k]
-            data_times_C_inv_times_h22_times_time_diff = (
-                data_times_C_inv_times_h22 * time_diff_arr
+            warn_if_waveform_starts_in_segment(self.h_injection[k], self.fmin, k)
+            h22_fiducial = set_amplitude_floor(self.h22_fiducial[k])
+            h22_fiducial_on_edge[k] = h22_fiducial[self.bin_edge_index[k]]
+            Summary_data_dict[k] = compute_spline_summary_data(
+                h22_fiducial,
+                self.data_times_C_inv[k],
+                lambda matrix: self.Inner_product_C_inv_vector(self.x[k], self.y[k], matrix),
+                self.bin_edge_index[k],
+                self.spline_degree,
             )
-
-            A_0 = np.zeros(self.number_of_bins[k], dtype=complex)
-            A_1 = np.zeros(self.number_of_bins[k], dtype=complex)
-            H22_matrix = np.zeros(
-                (len(self.h22_fiducial[k]), self.number_of_bins[k]), dtype=complex
-            )
-            H22_conj_matrix = np.zeros(
-                (len(self.h22_fiducial[k]), self.number_of_bins[k]), dtype=complex
-            )
-
-            for i in range(self.number_of_bins[k]):
-                start_index = self.bin_edge_index[k][i]
-                end_index = (
-                    self.bin_edge_index[k][i + 1] + 1
-                    if i == self.number_of_bins[k] - 1
-                    else self.bin_edge_index[k][i + 1]
-                )
-                A_0[i] = np.sum(data_times_C_inv_times_h22[start_index:end_index])
-                A_1[i] = np.sum(
-                    data_times_C_inv_times_h22_times_time_diff[start_index:end_index]
-                )
-                H22_matrix[:, i][start_index:end_index] = self.h22_fiducial[k][start_index:end_index]
-                H22_conj_matrix[:, i][start_index:end_index] = np.conjugate(
-                    self.h22_fiducial[k]
-                )[start_index:end_index]
-
-            B_0 = np.zeros((self.number_of_bins[k], self.number_of_bins[k]), dtype=complex)
-            B_1 = np.zeros((self.number_of_bins[k], self.number_of_bins[k]), dtype=complex)
-            B_2 = np.zeros((self.number_of_bins[k], self.number_of_bins[k]), dtype=complex)
-            B_3 = np.zeros((self.number_of_bins[k], self.number_of_bins[k]), dtype=complex)
-
-            h22_times_C_inv_full = self.Inner_product_C_inv_vector(
-                self.x[k], self.y[k], H22_matrix
-            )
-            h22_conj_times_C_inv_full = self.Inner_product_C_inv_vector(
-                self.x[k], self.y[k], H22_conj_matrix
-            )
-
-            for i in range(self.number_of_bins[k]):
-                h22_ci = h22_times_C_inv_full[:, i]
-                h22_conj_ci = h22_conj_times_C_inv_full[:, i]
-                h22_ci_h22 = h22_ci * self.h22_fiducial[k]
-                h22_conj_ci_h22 = h22_conj_ci * self.h22_fiducial[k]
-                h22_ci_h22_td = h22_ci_h22 * time_diff_arr
-                h22_conj_ci_h22_td = h22_conj_ci_h22 * time_diff_arr
-
-                for j in range(self.number_of_bins[k]):
-                    s = self.bin_edge_index[k][j]
-                    e = (
-                        self.bin_edge_index[k][j + 1] + 1
-                        if j == self.number_of_bins[k] - 1
-                        else self.bin_edge_index[k][j + 1]
-                    )
-                    B_0[i, j] = np.sum(h22_ci_h22[s:e])
-                    B_1[i, j] = np.sum(h22_ci_h22_td[s:e])
-                    B_2[i, j] = np.sum(h22_conj_ci_h22[s:e])
-                    B_3[i, j] = np.sum(h22_conj_ci_h22_td[s:e])
-
-            Summary_data_dict[k] = (A_0, A_1, B_0, B_1, B_2, B_3)
         self.Summary_data_dict = Summary_data_dict
+        self.h22_fiducial_on_edge = h22_fiducial_on_edge
 
     # ------------------------------------------------------------------
     # Spherical harmonics
@@ -447,7 +403,7 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
             parameters["theta_jn"], np.pi / 2 - parameters["phase"], -2
         )
         for k, det in self.Detectors_list.items():
-            A_0, A_1, B_0, B_1, B_2, B_3 = self.Summary_data_dict[k]
+            A, B, B_conj = self.Summary_data_dict[k]
 
             h22 = self.waveform_22_modes(
                 parameters,
@@ -458,14 +414,13 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
                     - self.injection_parameters[self._time_key]
                 ),
             )
+            warn_if_template_starts_in_segment(self, h22, parameters, k)
 
             F_plus, F_cross = self._antenna_pattern(parameters, det)
 
-            waveform_ratio = h22 / self.h22_fiducial[k][self.bin_edge_index[k]]
-            r_0 = (waveform_ratio[1:] + waveform_ratio[:-1]) / 2
-            r_1 = (waveform_ratio[1:] - waveform_ratio[:-1]) / self.bin_width[k]
+            waveform_ratio = h22 / self.h22_fiducial_on_edge[k]
 
-            Inner_product_d_h22 = np.dot(r_0, A_0) + np.dot(r_1, A_1)
+            Inner_product_d_h22 = np.dot(A, waveform_ratio)
             Y_22_Y_2_minus_2_d_h22 = (
                 Y_22 * Inner_product_d_h22
                 + Y_2_minus_2 * np.conjugate(Inner_product_d_h22)
@@ -474,17 +429,12 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
                 Y_22_Y_2_minus_2_d_h22
             ) - F_cross * np.imag(Y_22_Y_2_minus_2_d_h22)
 
-            B0_r0 = np.dot(B_0, r_0)
-            B1_r1 = np.dot(B_1, r_1)
-            B1_r0 = np.dot(B_1, r_0)
-            Inner_product_h22_h22 = np.dot(r_0, (B0_r0 + B1_r1)) + np.dot(r_1, B1_r0)
+            Inner_product_h22_h22 = np.dot(waveform_ratio, np.dot(B, waveform_ratio))
 
-            B2_r0 = np.dot(B_2, r_0)
-            B3_r1 = np.dot(B_3, r_1)
-            B3_r0 = np.dot(B_3, r_0)
-            Inner_product_h22_conj_h22 = np.dot(
-                np.conjugate(r_0), (B2_r0 + B3_r1)
-            ) + np.dot(np.conjugate(r_1), B3_r0)
+            # Inner product of h22 and conjugate(h22), which is real
+            Inner_product_h22_conj_h22 = np.real(
+                np.vdot(waveform_ratio, np.dot(B_conj, waveform_ratio))
+            )
 
             Inner_product_sum_h22_sum_h22 = (
                 Y_22 ** 2 * Inner_product_h22_h22
@@ -494,9 +444,9 @@ class RelativeBinningLikelihood22(TimeDomainLikelihoodBase):
             Inner_product_sum_h22_conj_sum_h22 = np.conjugate(Y_22) * (
                 Y_22 * Inner_product_h22_conj_h22
                 + Y_2_minus_2 * np.conjugate(Inner_product_h22_h22)
-            ) + Y_2_minus_2 * (
+            ) + np.conjugate(Y_2_minus_2) * (
                 Y_22 * Inner_product_h22_h22
-                + np.conjugate(Y_2_minus_2) * Inner_product_h22_conj_h22
+                + Y_2_minus_2 * Inner_product_h22_conj_h22
             )
             Inner_product_si_sj = (
                 0.5 * (F_plus ** 2 + F_cross ** 2) * np.real(Inner_product_sum_h22_conj_sum_h22)
@@ -536,6 +486,9 @@ class RelativeBinningTimeDomainH1detectorframe(RelativeBinningLikelihood22):
 class Set_Fiducial_parameters(ExactLikelihoodTimeDomain):
     """
     Optimizes fiducial parameters for relative binning using the exact likelihood.
+
+    `frame` is as in RelativeBinningLikelihood22. `modes_to_activate` are the modes of the
+    exact likelihood that is maximized.
     """
 
     def __init__(
@@ -553,6 +506,7 @@ class Set_Fiducial_parameters(ExactLikelihoodTimeDomain):
         fref=10,
         parameters_to_be_updated=["chirp_mass", "mass_ratio"],
         frame="geocent",
+        modes_to_activate=[(2, 2)],
         waveform_backend="phenomxpy",
     ):
         super().__init__(
@@ -565,8 +519,9 @@ class Set_Fiducial_parameters(ExactLikelihoodTimeDomain):
             Noise,
             fmin,
             fref,
-            frame=frame,
-            waveform_backend=waveform_backend,
+            modes_to_activate,
+            frame,
+            waveform_backend,
         )
         self.fiducial_parameters = fiducial_parameters.copy()
         self.priors = priors.copy()

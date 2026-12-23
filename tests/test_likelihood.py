@@ -13,6 +13,7 @@ Run with:
 """
 import sys
 import os
+import warnings
 import bilby
 import numpy as np
 import pytest
@@ -25,6 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'ACF_noise_and_
 from base import TimeDomainLikelihoodBase
 from exact import ExactLikelihoodTimeDomain
 from relative_binning import RelativeBinningLikelihood22, Set_Fiducial_parameters
+from Relative_HM import RelativeBinningLikelihoodHM
 
 # ---------------------------------------------------------------------------
 # Shared fixtures / helpers
@@ -378,14 +380,11 @@ class TestRelativeBinningLikelihood:
 
     def test_summary_data_shapes(self, relbin_geocent):
         for k in DETECTORS:
-            A_0, A_1, B_0, B_1, B_2, B_3 = relbin_geocent.Summary_data_dict[k]
-            n = relbin_geocent.number_of_bins[k]
-            assert A_0.shape == (n,)
-            assert A_1.shape == (n,)
-            assert B_0.shape == (n, n)
-            assert B_1.shape == (n, n)
-            assert B_2.shape == (n, n)
-            assert B_3.shape == (n, n)
+            A, B, B_conj = relbin_geocent.Summary_data_dict[k]
+            n = relbin_geocent.number_of_bins[k] + 1  # number of bin edges
+            assert A.shape == (n,)
+            assert B.shape == (n, n)
+            assert B_conj.shape == (n, n)
 
     def test_log_likelihood_ratio_at_injection_positive(self, relbin_geocent):
         ratio = relbin_geocent.log_likelihood_ratio(**INJECTION_PARAMS_GEOCENT)
@@ -481,10 +480,10 @@ class TestRelativeBinningLikelihood:
             assert np.abs(A0).max() > 0
 
     def test_summary_data_B0_symmetric(self, relbin_geocent):
-        # B0[i,j] = h22_i^T C^{-1} h22_j; since C is real-symmetric, B0 = B0^T (not Hermitian)
+        # B[i,j] = h22_i^T C^{-1} h22_j; since C is real-symmetric, B = B^T (not Hermitian)
         for k in DETECTORS:
-            _, _, B0, *_ = relbin_geocent.Summary_data_dict[k]
-            np.testing.assert_allclose(B0, B0.T, atol=1e-6)
+            _, B, _ = relbin_geocent.Summary_data_dict[k]
+            np.testing.assert_allclose(B, B.T, atol=1e-6)
 
     def test_snr_consistent_with_llr(self, relbin_geocent):
         # At injection with zero noise: LLR ≈ 0.5 * SNR^2
@@ -717,14 +716,11 @@ class TestRelativeBinningH1:
 
     def test_summary_data_shapes(self, relbin_h1):
         for k in DETECTORS:
-            A_0, A_1, B_0, B_1, B_2, B_3 = relbin_h1.Summary_data_dict[k]
-            n = relbin_h1.number_of_bins[k]
-            assert A_0.shape == (n,)
-            assert A_1.shape == (n,)
-            assert B_0.shape == (n, n)
-            assert B_1.shape == (n, n)
-            assert B_2.shape == (n, n)
-            assert B_3.shape == (n, n)
+            A, B, B_conj = relbin_h1.Summary_data_dict[k]
+            n = relbin_h1.number_of_bins[k] + 1  # number of bin edges
+            assert A.shape == (n,)
+            assert B.shape == (n, n)
+            assert B_conj.shape == (n, n)
 
     def test_summary_data_A0_nonzero(self, relbin_h1):
         for k in DETECTORS:
@@ -733,8 +729,8 @@ class TestRelativeBinningH1:
 
     def test_summary_data_B0_symmetric(self, relbin_h1):
         for k in DETECTORS:
-            _, _, B0, *_ = relbin_h1.Summary_data_dict[k]
-            np.testing.assert_allclose(B0, B0.T, atol=1e-6)
+            _, B, _ = relbin_h1.Summary_data_dict[k]
+            np.testing.assert_allclose(B, B.T, atol=1e-6)
 
     def test_log_likelihood_ratio_at_injection_positive(self, relbin_h1):
         ratio = relbin_h1.log_likelihood_ratio(**INJECTION_PARAMS_H1)
@@ -865,3 +861,125 @@ def test_fiducial_parameters_are_optimized(frame):
     optimized = optimizer.optimize_fiducial_parameters(iterations=1)
     assert abs(optimized["chirp_mass"] - params["chirp_mass"]) < 1e-3
     assert optimized["ra"] == params["ra"]
+
+
+# ---------------------------------------------------------------------------
+# Accuracy of the splines, and bins in the two frames
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "changes", [dict(ra=0.05), dict(dec=0.05), dict(time=3e-4), dict(chirp_mass=0.1), dict(mass_ratio=-0.05)]
+)
+def test_cubic_splines_are_accurate_away_from_injection(exact_and_relbin, changes):
+    # ln L is about 4692 at the injection. Linear interpolation is off by up to 20 with these bins.
+    params, exact, relbin = exact_and_relbin
+    changed = params.copy()
+    for key, change in changes.items():
+        changed[relbin._time_key if key == "time" else key] += change
+    difference = relbin.log_likelihood_ratio(changed) - exact.log_likelihood_ratio(changed)
+    print(changes, difference)
+    assert abs(difference) < 0.05
+
+
+def test_bins_do_not_depend_on_frame():
+    edges = [
+        RelativeBinningLikelihood22(
+            time=TIME, Detectors_list=DETECTORS, fiducial_parameters=params, injection_parameters=params,
+            Data_list={}, x=X, y=Y, Noise=NOISE, frame=frame,
+        ).bin_edge_index
+        for frame, params in INJECTION_PARAMS.items()
+    ]
+    for k in DETECTORS:
+        np.testing.assert_array_equal(edges[0][k], edges[1][k])
+
+
+# ---------------------------------------------------------------------------
+# Relative binning with higher modes
+# ---------------------------------------------------------------------------
+
+ALL_MODES = [(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)]
+
+
+@pytest.fixture(scope="module", params=["geocent", "H1"])
+def higher_modes_setup(request):
+    """An injection with strong higher modes, and the common arguments."""
+    injection = {**INJECTION_PARAMS[request.param], "mass_ratio": 0.5, "theta_jn": 1.0}
+    return injection, dict(
+        time=TIME, Detectors_list=DETECTORS, injection_parameters=injection,
+        Data_list={}, x=X, y=Y, Noise=NOISE, frame=request.param,
+    )
+
+
+class TestHigherModes:
+
+    def _points(self, injection):
+        time_key = "H1_time" if "H1_time" in injection else "geocent_time"
+        shifts = (
+            {}, dict(ra=0.05), dict(dec=0.05), {time_key: 3e-4}, dict(chirp_mass=0.1),
+            dict(mass_ratio=-0.05, chi_1=0.1), dict(theta_jn=-0.2, phase=0.7, psi=0.3),
+        )
+        return [dict(injection, **{k: injection[k] + v for k, v in s.items()}) for s in shifts]
+
+    def test_close_to_exact(self, higher_modes_setup):
+        injection, kwargs = higher_modes_setup
+        relbin = RelativeBinningLikelihoodHM(fiducial_parameters=injection, **kwargs)
+        exact = ExactLikelihoodTimeDomain(modes_to_activate=ALL_MODES, **kwargs)
+        points = self._points(injection)
+        # ln L is about 1539 at the injection
+        np.testing.assert_allclose(
+            [relbin.log_likelihood_ratio(**p) for p in points],
+            [exact.log_likelihood_ratio(**p) for p in points],
+            rtol=0, atol=0.05,
+        )
+
+    def test_parameters_as_dictionary(self, higher_modes_setup):
+        # bilby passes the dictionary as the argument `parameters`
+        injection, kwargs = higher_modes_setup
+        relbin = RelativeBinningLikelihoodHM(fiducial_parameters=injection, **kwargs)
+        assert relbin.log_likelihood_ratio(parameters=injection) == relbin.log_likelihood_ratio(**injection)
+
+    def test_22_mode_alone_matches_22_class(self, higher_modes_setup):
+        injection, kwargs = higher_modes_setup
+        kwargs = dict(kwargs, fiducial_parameters=injection, spacing=[4, 8, 100], spacing_times=[0.02, 0.05])
+        # The higher-mode class always uses lalsimulation, which defines the reference phase differently from phenomxpy
+        relbin_22 = RelativeBinningLikelihood22(waveform_backend="lalsimulation", **kwargs)
+        relbin_hm = RelativeBinningLikelihoodHM(
+            epsilon_array_per_detector={k: np.array([0.5, 0.1]) for k in DETECTORS},
+            modes_to_activate=[(2, 2)], **kwargs,
+        )
+        for p in self._points(injection):
+            np.testing.assert_allclose(
+                relbin_hm.log_likelihood_ratio(**p), relbin_22.log_likelihood_ratio(**p), rtol=0, atol=1e-5
+            )
+
+    def test_backward_compat_aliases(self):
+        import Relative_HM
+        for name, frame, injection in (
+            ("RelativeBinningTimeDomainHMH1detectorframe", "H1", INJECTION_PARAMS_H1),
+            ("RelativeBinningTimeDomainHMGeocentTimeFrame", "geocent", INJECTION_PARAMS_GEOCENT),
+        ):
+            obj = getattr(Relative_HM, name)(
+                time=TIME, Detectors_list=DETECTORS, fiducial_parameters=injection,
+                injection_parameters=injection, Data_list={}, x=X, y=Y, Noise=NOISE,
+            )
+            assert obj.frame == frame
+            assert obj.log_likelihood_ratio(**injection) > 0
+
+
+class TestTemplateWarning:
+
+    @pytest.mark.parametrize("likelihood_class", [RelativeBinningLikelihood22, RelativeBinningLikelihoodHM])
+    def test_one_warning_for_templates_that_start_in_segment(self, likelihood_class, higher_modes_setup):
+        injection, kwargs = higher_modes_setup
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            relbin = likelihood_class(fiducial_parameters=injection, **kwargs)
+            relbin.log_likelihood_ratio(**dict(injection, chirp_mass=29.0))
+            early = [w for w in caught if "inside the time segment" in str(w.message)]
+            # A system with this chirp mass reaches fmin inside the 1 s segment
+            for _ in range(3):
+                relbin.log_likelihood_ratio(**dict(injection, chirp_mass=90.0))
+            late = [w for w in caught if "inside the time segment" in str(w.message)]
+        assert len(early) == 0
+        assert len(late) == 1
+        assert "chirp mass 90.00 reaches fmin=10 Hz" in str(late[0].message)
