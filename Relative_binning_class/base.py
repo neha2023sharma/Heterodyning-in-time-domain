@@ -7,14 +7,11 @@ Provides:
 - Gohberg-Semencul C^{-1} v computation (Inner_product_C_inv_vector)
 - weighted_inner_product
 - injection_parameters / Data_list properties
-- create_lalparams_with_modes (for exact-likelihood subclasses)
 - noise_log_likelihood / log_likelihood
 - _time_delay / _t_gps helpers (frame-dependent, used by subclasses)
 """
 import bilby
 import numpy as np
-import lalsimulation as ls
-import lal
 from scipy.linalg import matmul_toeplitz
 
 
@@ -68,19 +65,6 @@ class TimeDomainLikelihoodBase(bilby.Likelihood):
         return self._Data_list
 
     # ------------------------------------------------------------------
-    # LAL mode setup (used by exact-likelihood subclasses)
-    # ------------------------------------------------------------------
-
-    def create_lalparams_with_modes(self):
-        lalParams = lal.CreateDict()
-        ModeArray = ls.SimInspiralCreateModeArray()
-        for l, m in self.modes_to_activate:
-            ls.SimInspiralModeArrayActivateMode(ModeArray, l, m)
-            ls.SimInspiralModeArrayActivateMode(ModeArray, l, -m)
-        ls.SimInspiralWaveformParamsInsertModeArray(lalParams, ModeArray)
-        self.lalParams = lalParams
-
-    # ------------------------------------------------------------------
     # Frame-dependent time helpers (overridden/used by subclasses)
     # ------------------------------------------------------------------
 
@@ -124,5 +108,13 @@ class TimeDomainLikelihoodBase(bilby.Likelihood):
             )
         return self.noise_log_likelihood_value
 
-    def log_likelihood(self, **parameters):
-        return self.log_likelihood_ratio(**parameters) + self.noise_log_likelihood()
+    def _get_parameters(self, parameters, keywords):
+        """
+        Parameters of a likelihood call, given as a dict (bilby >= 2.7), as keywords, or in self.parameters (older bilby).
+        """
+        if parameters is None and not keywords:
+            return self.parameters
+        return {**(parameters or {}), **keywords}
+
+    def log_likelihood(self, parameters=None, **keywords):
+        return self.log_likelihood_ratio(parameters, **keywords) + self.noise_log_likelihood()

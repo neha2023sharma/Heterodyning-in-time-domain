@@ -66,6 +66,7 @@ Likelihood_obj = ExactLikelihoodTimeDomainH1detectorframe(
     Noise = Noise,
     fmin=10,
     fref=20,
+    waveform_backend="phenomxpy",  # or "lalsimulation", which needs the modified lalsuite
 )
 SNR_exact, Network_SNR_exact = Likelihood_obj.compute_SNR_TD_and_waveform_data()[0:2]
 
