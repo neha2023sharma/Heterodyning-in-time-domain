@@ -1,5 +1,6 @@
 """
-Waveform generators for the likelihood classes. Both evaluate IMRPhenomT and IMRPhenomTHM on arbitrary times.
+Waveform generators for the likelihood classes. Both evaluate IMRPhenomT, IMRPhenomTHM, IMRPhenomTP and
+IMRPhenomTPHM on arbitrary times.
 
 "phenomxpy" (default)
     https://gitlab.com/imrphenom-dev/phenomxpy, installed with `pip install phenomxpy`.
@@ -9,6 +10,9 @@ Waveform generators for the likelihood classes. Both evaluate IMRPhenomT and IMR
 The (2, 2) modes of the two agree to about 1e-5. However, lalsimulation finds the time of the reference frequency only
 to a relative accuracy of 1e-4, so its phase jumps by up to about 0.01 rad for some parameters. Use the same backend
 for the data (injection), the fiducial waveform and the templates of one analysis.
+
+For precessing spins use phenomxpy. The precession angles of lalsimulation change by finite amounts when the parameters
+change by rounding errors, in the standard functions too. This changes ln L by up to about 10 at an SNR of 30.
 """
 import os
 import sys
@@ -77,10 +81,14 @@ def _check_modes(modes):
 
 class PhenomxpyBackend:
     """
-    IMRPhenomT and IMRPhenomTHM from phenomxpy. It requires reference_frequency >= minimum_frequency.
+    IMRPhenomT, IMRPhenomTHM, IMRPhenomTP and IMRPhenomTPHM from phenomxpy. It requires
+    reference_frequency >= minimum_frequency.
     """
 
     name = "phenomxpy"
+    # Solver of the spin equations. It is about 5 times faster than the default of phenomxpy, and changes the
+    # strain by about 1e-6.
+    precession_arguments = dict(ode_solver="LSODA", rtol_prec=1e-9, atol_prec=1e-9)
 
     def __init__(self):
         try:
@@ -235,10 +243,78 @@ class PhenomxpyBackend:
         hlm = self._evaluate(compute, times)
         return self._truncate(hlm, model, times) if truncate else hlm
 
+    def precessing_modes(self, parameters, times, minimum_frequency, reference_frequency, delta_time, modes):
+        """
+        Computes the co-precessing modes (h_lm) of IMRPhenomTPHM, and the factors that rotate them to
+        the frame of the observer.
+
+        Parameters
+        ==========
+        parameters : dict
+            As for `strain`, with the inclination "iota" and the spin vectors "spin_1" and "spin_2"
+            instead of theta_jn, chi_1 and chi_2.
+        modes : list of tuples
+            Co-precessing modes (l, m) with positive m.
+
+        The other arguments are those of `strain`.
+
+        Returns
+        ==========
+        hlm, Z_lm, Z_lminusm : 2D arrays
+            Of shape (number of modes, number of times), such that
+            h_plus - i h_cross = sum_lm Z_lm h_lm + Z_l-m (-1)^l conj(h_lm).
+            They are zero where the waveform is truncated.
+        """
+        _check_modes(modes)
+        phenomxpy = load_phenomxpy()
+        from phenomxpy.precession.quaternion import compute_ylms
+
+        m1, m2 = parameters["mass_1"], parameters["mass_2"]
+        spin_1, spin_2 = parameters["spin_1"], parameters["spin_2"]
+        if m2 > m1:
+            # As lalsimulation does
+            spin_1, spin_2 = spin_2, spin_1
+        # The 22 mode is needed in any case, see lm_modes
+        included = [(2, 2)] + [mode for mode in modes if mode != (2, 2)]
+        model = phenomxpy.IMRPhenomTPHM(
+            mode_array=[[ell, sign * m] for ell, m in included for sign in (1, -1)],
+            eta=min(m1 * m2 / (m1 + m2) ** 2, 0.25),
+            total_mass=m1 + m2,
+            s1=[float(component) for component in spin_1],
+            s2=[float(component) for component in spin_2],
+            distance=parameters["luminosity_distance"],
+            f_min=minimum_frequency,
+            f_ref=reference_frequency,
+            inclination=float(parameters["iota"]),
+            phi_ref=parameters["phase"],
+            **self.precession_arguments,
+        )
+        MasstoSecond = phenomxpy.utils.MasstoSecond
+        start = MasstoSecond(model.pWF.tmin, model.pWF.total_mass)
+        end = MasstoSecond(model.pWF.tEnd, model.pWF.total_mass)
+        inside = (times > start) & (times <= end)
+        terms = np.zeros((3, len(modes), len(times)), dtype=complex)
+        if not np.any(inside):
+            return terms
+        # The solver of the spin equations needs increasing times
+        unique_times, inverse = np.unique(times[inside], return_inverse=True)
+        computed, _ = model.phenTHM.compute_hlms(unique_times)
+        harmonics, _ = compute_ylms(
+            model.compute_quaternions(unique_times),
+            [[ell, sign * m] for sign in (1, -1) for ell, m in modes],
+            True, "custom_modes", np, 5,
+        )
+        for i, (ell, m) in enumerate(modes):
+            if f"{ell}{m}" in computed:
+                terms[0, i, inside] = computed[f"{ell}{m}"][inverse]
+            terms[1, i, inside] = harmonics[i][inverse]
+            terms[2, i, inside] = harmonics[i + len(modes)][inverse]
+        return terms
+
 
 class LALSimulationBackend:
     """
-    IMRPhenomT and IMRPhenomTHM from the modified lalsuite.
+    IMRPhenomT, IMRPhenomTHM, IMRPhenomTP and IMRPhenomTPHM from the modified lalsuite.
     """
 
     name = "lalsimulation"
@@ -249,6 +325,7 @@ class LALSimulationBackend:
         "SimIMRPhenomTModesModelTimes",
         "SimIMRPhenomTHMModesModelTimesTruncated",
         "SimIMRPhenomTHMModesModelTimes",
+        "SimIMRPhenomTPHMCoprecModesHarmonicsModelTimesTruncated",
     )
 
     def __init__(self):
@@ -368,12 +445,47 @@ class LALSimulationBackend:
             times_lal_sequence,
             self._get_lalparams(modes),
         )
-        # A linked list with one mode per element
-        computed = {}
-        while h is not None:
-            computed[h.l, h.m] = h.mode.data.data.copy()
-            h = h.next
+        computed = self._get_modes_from_linked_list(h)
         return np.array([computed[ell, m] for ell, m in modes])
+
+    @staticmethod
+    def _get_modes_from_linked_list(h):
+        """
+        Dictionary of the modes (l, m) in a LAL linked list, which has one mode per element.
+        """
+        modes = {}
+        while h is not None:
+            modes[h.l, h.m] = h.mode.data.data.copy()
+            h = h.next
+        return modes
+
+    def precessing_modes(self, parameters, times, minimum_frequency, reference_frequency, delta_time, modes):
+        """
+        See PhenomxpyBackend.precessing_modes. The precession angles are computed with the time step delta_time.
+        """
+        _check_modes(modes)
+        lal, ls = _load_lalsimulation()
+        m1_SI, m2_SI, times_lal_sequence = self._get_masses_and_times(parameters, times)
+        computed = ls.SimIMRPhenomTPHMCoprecModesHarmonicsModelTimesTruncated(
+            m1_SI,
+            m2_SI,
+            *(float(component) for component in parameters["spin_1"]),
+            *(float(component) for component in parameters["spin_2"]),
+            parameters["luminosity_distance"] * 1e6 * lal.PC_SI,
+            float(parameters["iota"]),
+            delta_time,
+            minimum_frequency,
+            reference_frequency,
+            parameters["phase"],
+            times_lal_sequence,
+            self._get_lalparams([(ell, sign * m) for ell, m in modes for sign in (1, -1)]),
+        )
+        hlm, factors = (self._get_modes_from_linked_list(h) for h in computed)
+        return np.array([
+            [hlm[ell, m] for ell, m in modes],
+            [factors[ell, m] for ell, m in modes],
+            [factors[ell, -m] for ell, m in modes],
+        ])
 
 
 def get_waveform_backend(name):

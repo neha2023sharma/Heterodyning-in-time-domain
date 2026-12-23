@@ -2,7 +2,7 @@ import numpy as np
 from bilby.gw.likelihood import GravitationalWaveTransient
 
 from ..covariance import ToeplitzNoiseCovariance
-from ..detector import get_time_domain_detector_response
+from ..detector import get_antenna_response, get_times_from_peak
 
 
 class TimeDomainGravitationalWaveTransient(GravitationalWaveTransient):
@@ -78,6 +78,7 @@ class TimeDomainGravitationalWaveTransient(GravitationalWaveTransient):
                 for interferometer in self.interferometers
             }
         self.noise_covariances = noise_covariances
+        self._last_waveforms = (None, None)
         self.weighted_data = dict()
         for interferometer in self.interferometers:
             name = interferometer.name
@@ -95,6 +96,45 @@ class TimeDomainGravitationalWaveTransient(GravitationalWaveTransient):
             for interferometer in self.interferometers
         )
 
+    def _evaluate_waveform(self, waveform_function, interferometer, parameters, indices=None):
+        """
+        Evaluate the waveform at the times of an interferometer
+
+        The waveform is computed at once for the times of all interferometers, and kept for the
+        other interferometers, since most of the cost can be independent of the number of times.
+
+        Parameters
+        ==========
+        waveform_function: func
+            Method of the waveform generator with the arguments times and parameters, that
+            returns a dictionary of arrays with the times along the last axis
+        interferometer: bilby.gw.detector.Interferometer
+            The interferometer
+        parameters: dict
+            Parameters of the signal, including ra, dec and geocent_time
+        indices: dict, optional
+            Indices of the samples of each interferometer, labelled by its name. The
+            default is all the samples.
+
+        Returns
+        =======
+        dict: The output of waveform_function at the times of the interferometer
+        """
+        key = (waveform_function.__name__, parameters, self.waveform_generator.waveform_arguments)
+        if self._last_waveforms[0] != key:
+            times = [
+                get_times_from_peak(ifo, parameters, None if indices is None else indices[ifo.name])
+                for ifo in self.interferometers
+            ]
+            waveform = waveform_function(np.concatenate(times), parameters)
+            ends = np.cumsum([len(ifo_times) for ifo_times in times])
+            waveforms = {
+                ifo.name: {name: values[..., end - len(ifo_times):end] for name, values in waveform.items()}
+                for ifo, ifo_times, end in zip(self.interferometers, times, ends)
+            }
+            self._last_waveforms = ((key[0], parameters.copy(), key[2].copy()), waveforms)
+        return self._last_waveforms[1][interferometer.name]
+
     def calculate_inner_products(self, interferometer, parameters):
         """
         Compute the inner products of the signal with the data and with itself
@@ -111,7 +151,9 @@ class TimeDomainGravitationalWaveTransient(GravitationalWaveTransient):
         d_inner_h, h_inner_h: float
             The inner products
         """
-        signal = get_time_domain_detector_response(interferometer, self.waveform_generator, parameters)
+        polarizations = self._evaluate_waveform(self.waveform_generator.strain_at_times, interferometer, parameters)
+        f_plus, f_cross = get_antenna_response(interferometer, parameters)
+        signal = f_plus * polarizations["plus"] + f_cross * polarizations["cross"]
         d_inner_h = np.dot(self.weighted_data[interferometer.name], signal)
         h_inner_h = self.noise_covariances[interferometer.name].inner_product(signal, signal)
         return d_inner_h, h_inner_h

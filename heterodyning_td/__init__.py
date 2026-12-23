@@ -5,7 +5,6 @@ from . import covariance, detector, likelihood, source, waveform_generator
 from .covariance import ToeplitzNoiseCovariance
 from .detector import inject_time_domain_signal
 from .likelihood import (
-    RelativeBinningHigherModesTimeDomainGravitationalWaveTransient,
     RelativeBinningTimeDomainGravitationalWaveTransient,
     TimeDomainGravitationalWaveTransient,
 )

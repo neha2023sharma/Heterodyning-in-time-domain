@@ -26,11 +26,13 @@ class TimeDomainWaveformGenerator(WaveformGenerator):
     ==========
     time_domain_source_model: func, optional
         Function that returns the polarizations, with the times relative to the
-        peak as its first argument. The default is
+        peak as its first argument. The default depends on the waveform_approximant in
+        the waveform_arguments: :code:`heterodyning_td.source.phenomtp_binary_black_hole`
+        for IMRPhenomTP and IMRPhenomTPHM, and otherwise
         :code:`heterodyning_td.source.phenomt_binary_black_hole`.
     mode_source_model: func, optional
         Function that returns the separate modes, used for relative binning. The
-        default is :code:`heterodyning_td.source.phenomt_binary_black_hole_modes`.
+        default is the function with the suffix :code:`_modes`.
     kwargs: dict
         See :code:`bilby.gw.waveform_generator.WaveformGenerator`. The
         waveform_arguments are described in
@@ -40,10 +42,16 @@ class TimeDomainWaveformGenerator(WaveformGenerator):
     def __init__(self, time_domain_source_model=None, mode_source_model=None, **kwargs):
         if kwargs.get("frequency_domain_source_model") is not None:
             raise ValueError("TimeDomainWaveformGenerator needs a time-domain source model.")
+        approximant = (kwargs.get("waveform_arguments") or dict()).get("waveform_approximant")
+        precessing = approximant in source.PRECESSING_APPROXIMANTS
         if time_domain_source_model is None:
-            time_domain_source_model = source.phenomt_binary_black_hole
+            time_domain_source_model = (
+                source.phenomtp_binary_black_hole if precessing else source.phenomt_binary_black_hole
+            )
         if mode_source_model is None:
-            mode_source_model = source.phenomt_binary_black_hole_modes
+            mode_source_model = (
+                source.phenomtp_binary_black_hole_modes if precessing else source.phenomt_binary_black_hole_modes
+            )
         self.mode_source_model = mode_source_model
         super().__init__(time_domain_source_model=time_domain_source_model, **kwargs)
 
@@ -96,7 +104,8 @@ class TimeDomainWaveformGenerator(WaveformGenerator):
 
         Returns
         =======
-        dict: The modes h_lm, labelled by (l, m) with positive m
+        dict: The modes h_lm, labelled by (l, m) with positive m. For precessing spins, see
+            :code:`heterodyning_td.source.phenomtp_binary_black_hole_modes`.
         """
         return self.mode_source_model(times, truncate=truncate, **self._format_parameters(parameters))
 

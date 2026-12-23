@@ -6,12 +6,12 @@ import unittest
 import bilby
 import numpy as np
 from heterodyning_td import (
-    RelativeBinningHigherModesTimeDomainGravitationalWaveTransient,
     RelativeBinningTimeDomainGravitationalWaveTransient,
     TimeDomainGravitationalWaveTransient,
     inject_time_domain_signal,
 )
-from heterodyning_td.likelihood.relative import get_safe_fiducial_parameters
+from heterodyning_td.likelihood.relative import DEFAULT_BINS, get_safe_fiducial_parameters
+from heterodyning_td.source import SUPPORTED_APPROXIMANTS
 
 from .utils import (
     ALL_MODES,
@@ -23,8 +23,16 @@ from .utils import (
 )
 
 CASES = {
-    "22": (RelativeBinningTimeDomainGravitationalWaveTransient, [(2, 2)]),
-    "higher_modes": (RelativeBinningHigherModesTimeDomainGravitationalWaveTransient, ALL_MODES),
+    "22": [(2, 2)],
+    "higher_modes": ALL_MODES,
+}
+# Bins of the earlier code, with which the reference values were computed
+REFERENCE_BINS = {
+    "22": dict(
+        epsilon=(0.5, 0.1), spacing=(1, 10, 100), spacing_times=(0.1, 0.2),
+        time_split=dict(H1=-0.02, L1=-0.02, V1=-0.1),
+    ),
+    "higher_modes": dict(epsilon=(1.0, 0.5), spacing=(4, 8, 100), spacing_times=(0.02, 0.05)),
 }
 # Changes for which the log likelihood ratio, about 1700 at its maximum, is lower by up to a few tens
 CHANGES = dict(
@@ -33,8 +41,8 @@ CHANGES = dict(
 )
 
 
-def get_relative_likelihood(exact, name, fiducial_parameters=PARAMETERS, **kwargs):
-    return CASES[name][0](
+def get_relative_likelihood(exact, fiducial_parameters=PARAMETERS, **kwargs):
+    return RelativeBinningTimeDomainGravitationalWaveTransient(
         exact.interferometers, exact.waveform_generator, fiducial_parameters=fiducial_parameters,
         noise_covariances=exact.noise_covariances, **kwargs
     )
@@ -61,12 +69,14 @@ class TestReferenceValues(unittest.TestCase):
                 interferometers = get_interferometers(
                     [name], start_time=injection_parameters["geocent_time"] + time_delay - 1.5
                 )
-                waveform_generator = get_waveform_generator(CASES[case][1])
+                waveform_generator = get_waveform_generator(CASES[case])
                 inject_time_domain_signal(interferometers, injection_parameters, waveform_generator)
                 exact = TimeDomainGravitationalWaveTransient(
                     interferometers, waveform_generator, noise_covariances={name: get_covariance_of_earlier_code(name)}
                 )
-                relative = get_relative_likelihood(exact, case, reference["fiducial_parameters"])
+                relative = get_relative_likelihood(
+                    exact, reference["fiducial_parameters"], **REFERENCE_BINS[case]
+                )
                 np.testing.assert_array_equal(relative.bin_edge_indices[name], expected["bin_edge_indices"])
                 self.assertAlmostEqual(exact.noise_log_likelihood(), expected["noise_log_likelihood"], 5)
                 for likelihood, key in ((exact, "exact"), (relative, "relative")):
@@ -80,9 +90,9 @@ class TestRelativeBinning(unittest.TestCase):
         bilby.core.utils.random.seed(3)
         cls.exact = {
             name: get_exact_likelihood(modes, names=("H1", "L1", "V1"), zero_noise=False)
-            for name, (_, modes) in CASES.items()
+            for name, modes in CASES.items()
         }
-        cls.relative = {name: get_relative_likelihood(cls.exact[name], name) for name in CASES}
+        cls.relative = {name: get_relative_likelihood(cls.exact[name]) for name in CASES}
 
     def assertCloseToExact(self, exact, relative, delta, number=20):
         rng = np.random.default_rng(4)
@@ -99,12 +109,15 @@ class TestRelativeBinning(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertCloseToExact(self.exact[name], self.relative[name], delta=0.1)
 
-    def test_both_classes_agree_for_22_mode(self):
-        exact = self.exact["22"]
-        self.assertCloseToExact(exact, get_relative_likelihood(exact, "higher_modes"), delta=0.1)
+    def test_some_of_the_modes(self):
+        exact = get_exact_likelihood([(2, 2), (3, 3)], zero_noise=False)
+        relative = get_relative_likelihood(exact)
+        self.assertEqual(relative.modes, [(2, 2), (3, 3)])
+        self.assertCloseToExact(exact, relative, delta=0.1)
 
     def test_linear_interpolation(self):
-        relative = get_relative_likelihood(self.exact["22"], "22", spline_degree=1)
+        # Linear interpolation needs narrower bins than the default ones, which are for cubic splines
+        relative = get_relative_likelihood(self.exact["22"], spline_degree=1, **REFERENCE_BINS["22"])
         self.assertCloseToExact(self.exact["22"], relative, delta=0.5)
 
     def test_bins_cover_the_data(self):
@@ -126,22 +139,18 @@ class TestRelativeBinning(unittest.TestCase):
     def test_peak_outside_the_data_raises(self):
         with self.assertRaises(ValueError):
             get_relative_likelihood(
-                self.exact["22"], "22", dict(PARAMETERS, geocent_time=PARAMETERS["geocent_time"] + 1)
+                self.exact["22"], dict(PARAMETERS, geocent_time=PARAMETERS["geocent_time"] + 1)
             )
-
-    def test_22_class_with_higher_modes_raises(self):
-        with self.assertRaises(ValueError):
-            get_relative_likelihood(self.exact["higher_modes"], "22")
 
     def test_no_fiducial_parameters_raises(self):
         with self.assertRaises(ValueError):
-            get_relative_likelihood(self.exact["22"], "22", None)
+            get_relative_likelihood(self.exact["22"], None)
 
     def test_equal_masses(self):
         # The modes with odd m vanish, so the fiducial parameters must be changed
         exact = self.exact["higher_modes"]
         relative = get_relative_likelihood(
-            exact, "higher_modes", dict(PARAMETERS, mass_ratio=1.0, chi_1=0.0, chi_2=0.0)
+            exact, dict(PARAMETERS, mass_ratio=1.0, chi_1=0.0, chi_2=0.0)
         )
         self.assertAlmostEqual(
             relative.log_likelihood_ratio(PARAMETERS), exact.log_likelihood_ratio(PARAMETERS), delta=0.1
@@ -163,6 +172,19 @@ class TestRelativeBinning(unittest.TestCase):
             copy = pickle.loads(pickle.dumps(relative))
             self.assertEqual(copy.log_likelihood_ratio(PARAMETERS), relative.log_likelihood_ratio(PARAMETERS))
 
+    def test_default_bins(self):
+        for approximant in SUPPORTED_APPROXIMANTS:
+            self.assertEqual(set(DEFAULT_BINS[approximant]), {"epsilon", "spacing", "spacing_times"})
+        exact = self.exact["22"]
+        arguments = dict(fiducial_parameters=PARAMETERS, noise_covariances=exact.noise_covariances)
+        likelihood = RelativeBinningTimeDomainGravitationalWaveTransient(
+            exact.interferometers, exact.waveform_generator, spacing=(2, 8, 100), **arguments
+        )
+        self.assertEqual(
+            (likelihood.epsilon, likelihood.spacing, likelihood.spacing_times),
+            ((1.0, 0.5), (2, 8, 100), (0.02, 0.05))
+        )
+
     def test_warning_if_signal_starts_in_segment(self):
         exact = self.exact["22"]
         waveform_generator = get_waveform_generator([(2, 2)], minimum_frequency=20.0)
@@ -176,7 +198,7 @@ class TestRelativeBinning(unittest.TestCase):
     def test_update_fiducial_parameters(self):
         exact = self.exact["22"]
         relative = get_relative_likelihood(
-            exact, "22", dict(PARAMETERS, chirp_mass=28.4), update_fiducial_parameters=True,
+            exact, dict(PARAMETERS, chirp_mass=28.4), update_fiducial_parameters=True,
             parameter_bounds=dict(chirp_mass=[27.0, 29.0], mass_ratio=[0.5, 1.0]),
             maximization_kwargs=dict(maxiter=15, popsize=8, seed=1),
         )

@@ -8,7 +8,7 @@ This samples in the geocentric time and marginalizes over the distance.
 import bilby
 import numpy as np
 from heterodyning_td import (
-    RelativeBinningHigherModesTimeDomainGravitationalWaveTransient,
+    RelativeBinningTimeDomainGravitationalWaveTransient,
     TimeDomainWaveformGenerator,
     inject_time_domain_signal,
 )
@@ -75,7 +75,7 @@ priors = bilby.core.prior.PriorDict(
     )
 )
 
-likelihood = RelativeBinningHigherModesTimeDomainGravitationalWaveTransient(
+likelihood = RelativeBinningTimeDomainGravitationalWaveTransient(
     interferometers=ifos,
     waveform_generator=waveform_generator,
     fiducial_parameters=injection_parameters,

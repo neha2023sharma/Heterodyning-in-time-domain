@@ -1,6 +1,6 @@
 # heterodyning_td
 
-Time-domain gravitational-wave likelihoods with relative binning (heterodyning), built on [bilby](https://github.com/bilby-dev/bilby). The method is described in [arXiv:2601.11239](https://arxiv.org/abs/2601.11239). The waveforms are IMRPhenomT and IMRPhenomTHM, for aligned spins.
+Time-domain gravitational-wave likelihoods with relative binning (heterodyning), built on [bilby](https://github.com/bilby-dev/bilby). The method is described in [arXiv:2601.11239](https://arxiv.org/abs/2601.11239). The waveforms are IMRPhenomT and IMRPhenomTHM for aligned spins, and IMRPhenomTP and IMRPhenomTPHM for precessing spins.
 
 The structure and style follow bilby at commit `8ee582ac16e4d77edbb9cf1955c3870fb6a8623c`.
 
@@ -15,7 +15,7 @@ uv pip install -e .
 | Module | Contents |
 |---|---|
 | `likelihood/base.py` | `TimeDomainGravitationalWaveTransient`, the exact likelihood |
-| `likelihood/relative.py` | `RelativeBinningTimeDomainGravitationalWaveTransient` for the (2, 2) mode, and `RelativeBinningHigherModesTimeDomainGravitationalWaveTransient` |
+| `likelihood/relative.py` | `RelativeBinningTimeDomainGravitationalWaveTransient`, for all waveforms |
 | `likelihood/summary_data.py` | Spline summary data |
 | `covariance.py` | `ToeplitzNoiseCovariance`: autocorrelation function and Gohberg-Semencul products |
 | `detector.py` | Projection on the interferometers and `inject_time_domain_signal` |
@@ -60,6 +60,39 @@ The scripts in `examples` run the full parameter estimation.
 - **Marginalization:** only over distance.
 - **Several likelihoods for the same data:** pass `noise_covariances=likelihood.noise_covariances` to compute the covariance matrices only once.
 
+## Precessing spins
+
+Set `waveform_approximant` to `"IMRPhenomTP"` or `"IMRPhenomTPHM"` in the waveform arguments, and use the spin parameters of bilby: `a_1`, `a_2`, `tilt_1`, `tilt_2`, `phi_12` and `phi_jl`, defined at `reference_frequency`. The likelihoods are the same as for aligned spins, see `examples/relative_binning_precessing.py`.
+
+In the co-precessing frame the modes h_lm are similar to those for aligned spins, and h_plus - i h_cross = sum_lm Z_lm(t) h_lm(t). The factors Z_lm contain the rotation from the co-precessing frame. Relative binning interpolates the product of Z_lm, the antenna patterns and the ratio of h_lm to a fiducial mode with aligned spins, so the summary data are the same as for aligned spins.
+
+Use phenomxpy for precessing spins. The precession angles of lalsimulation, also in its standard functions, change by finite amounts when the parameters change by rounding errors, and depend on `delta_time`. This changes ln L by up to several units.
+
+## Note on the bins of relative binning
+
+The default bins depend on the waveform. The number of bins is for H1 and 4 s of data at 2048 Hz.
+
+| Waveform | `epsilon` | `spacing` | `spacing_times` | Bins |
+|---|---|---|---|---|
+| IMRPhenomT, IMRPhenomTHM | (1.0, 0.5) | (4, 8, 100) | (0.02, 0.05) | about 85 |
+| IMRPhenomTP, IMRPhenomTPHM with phenomxpy | (0.6, 0.6) | (1, 5, 100) | (0.03, 0.1) | about 167 |
+| IMRPhenomTP, IMRPhenomTPHM with lalsimulation | (0.5, 0.1) | (1, 5, 100) | (0.03, 0.1) | about 195 |
+
+The first setting is from Aditya Vijaykumar's code for higher modes. To use other bins, pass `epsilon`, `spacing` and `spacing_times` to the likelihood.
+
+These are the largest errors of ln L for IMRPhenom waveforms, for at least 31 signals with 20 templates each, at the templates whose ln L is within 20 of the maximum. The defaults are in bold:
+
+| Bins | T | THM | TP, phenomxpy | TPHM, phenomxpy | TP, lalsimulation | TPHM, lalsimulation |
+|---|---|---|---|---|---|---|
+| 85 | **0.008** | **0.02** | 0.11 | 0.11 | 1.0 | 1.0 |
+| 167 | 0.001 | 0.004 | **0.005** | **0.006** | 0.15 | 0.15 |
+| 195 | 0.001 | 0.001 | 0.004 | 0.004 | **0.005** | **0.005** |
+
+- **Precessing spins** need bins that are one sample wide just after the peak. With lalsimulation these waveforms are not smooth, and the likelihood gives a warning if its bins are wider than the default.
+- **Higher modes** make the number of bins matter for the speed, since a matrix with all the modes and bins is multiplied in each call. For IMRPhenomTHM, three detectors and 2 s of data at 4096 Hz, a call takes about 0.7 ms with the default (84 bins there) and 2.4 to 3 ms with the setting for 167 bins (236 bins there).
+- **The number of bins depends on the sampling frequency**, since `spacing` is a number of samples.
+- **Signals that start inside the data** are not included here. Relative binning is not accurate for them with any bins, and the likelihood gives a warning.
+
 ## Waveform backends
 
 Set `waveform_backend` in the waveform arguments:
@@ -77,7 +110,7 @@ The mathematics is unchanged, except for the power spectral density outside the 
 - **Data segment:** all interferometers have the same start time, as in bilby. Before, the data of each interferometer were shifted by the time delay of the injection.
 - **H1 time:** antenna patterns and time delays are evaluated at the geocentric time that corresponds to `H1_time`, as in bilby, and not at `H1_time`. The log likelihood ratio changes by less than 1e-3 near the maximum, for an SNR of about 20.
 - **GPS times:** bilby converts `H1_time` to a geocentric GPS time, which is rounded to about 1e-7 s.
-- **Bins:** they are set up around the fiducial signal, and not around the injection, so they also work for real data.
+- **Bins:** they are set up around the fiducial signal, and not around the injection, so they also work for real data. The default bins are different, see the note above. The earlier code used about 327 for the (2, 2) mode.
 - **Names:** `epsilon_array_per_detector` is now `epsilon`, `time_split_per_detector` is `time_split`, `fmin` and `fref` are waveform arguments, and `Set_Fiducial_parameters` is `update_fiducial_parameters=True`.
 
 ## Tests
