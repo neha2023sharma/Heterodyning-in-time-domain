@@ -29,6 +29,58 @@ def autocorrelation_from_power_spectral_density(power_spectral_density_array, sa
     return 0.5 * np.real(np.fft.irfft(power_spectral_density_array)) * sampling_frequency
 
 
+def fill_power_spectral_density_outside_band(
+    frequency_array, power_spectral_density_array, minimum_frequency, maximum_frequency,
+    fill_multiplier=100, fill_value=None
+):
+    """
+    Replace a power spectral density outside the frequency band by large constant values
+
+    The values below (above) the band are a multiple of the maximum of the power
+    spectral density below (above) the band. If it is not defined there, the maximum
+    over all frequencies is used. The analysis then ignores the data outside the band,
+    even if the noise is much larger there than in the band.
+
+    Parameters
+    ==========
+    frequency_array: array_like
+        Frequencies in Hz
+    power_spectral_density_array: array_like
+        Power spectral density at these frequencies. It is defined where it is
+        finite and positive.
+    minimum_frequency, maximum_frequency: float
+        Edges of the band in Hz
+    fill_multiplier: float, optional
+        Ratio of the constant values to the maxima
+    fill_value: float, optional
+        Value to use on both sides of the band instead
+
+    Returns
+    =======
+    array_like: The power spectral density with the replaced values
+    """
+    frequency_array = np.asarray(frequency_array, dtype=float)
+    psd_array = np.array(power_spectral_density_array, dtype=float)
+    defined = np.isfinite(psd_array) & (psd_array > 0) & (frequency_array > 0)
+    band = defined & (frequency_array >= minimum_frequency) & (frequency_array <= maximum_frequency)
+    if not np.any(band):
+        raise ValueError(
+            f"The power spectral density is not defined between {minimum_frequency} and {maximum_frequency} Hz."
+        )
+    below = frequency_array < np.min(frequency_array[band])
+    above = frequency_array > np.max(frequency_array[band])
+    fill_values = []
+    for region in (below, above):
+        if fill_value is not None:
+            fill_values.append(fill_value)
+        else:
+            measured = defined & region if np.any(defined & region) else defined
+            fill_values.append(fill_multiplier * np.max(psd_array[measured]))
+    psd_array[below], psd_array[above] = fill_values
+    psd_array[~(band | below | above)] = max(fill_values)
+    return psd_array
+
+
 class ToeplitzNoiseCovariance(object):
     """
     Covariance matrix of stationary noise, used through products with its inverse
@@ -55,13 +107,14 @@ class ToeplitzNoiseCovariance(object):
 
     @classmethod
     def from_power_spectral_density(
-        cls, power_spectral_density, sampling_frequency, duration, minimum_frequency=20, psd_duration=1024
+        cls, power_spectral_density, sampling_frequency, duration, minimum_frequency=20,
+        maximum_frequency=np.inf, psd_duration=1024, fill_multiplier=100, fill_value=None
     ):
         """
         Set up the covariance matrix from a power spectral density
 
-        Below the minimum frequency, and wherever it is not finite, the power
-        spectral density is replaced by its maximum over the other frequencies.
+        Outside the frequency band the power spectral density is replaced by large
+        constant values, see :code:`fill_power_spectral_density_outside_band`.
 
         Parameters
         ==========
@@ -71,11 +124,14 @@ class ToeplitzNoiseCovariance(object):
             Sampling frequency of the data in Hz
         duration: float
             Duration of the data segment in seconds
-        minimum_frequency: float, optional
-            Frequency in Hz below which the power spectral density is replaced
+        minimum_frequency, maximum_frequency: float, optional
+            Frequencies in Hz below and above which the power spectral density is
+            replaced. By default there is no maximum.
         psd_duration: float, optional
             Inverse of the frequency spacing, in seconds, at which the power
             spectral density is evaluated. It must be much longer than the duration.
+        fill_multiplier, fill_value: float, optional
+            See :code:`fill_power_spectral_density_outside_band`
 
         Returns
         =======
@@ -87,25 +143,24 @@ class ToeplitzNoiseCovariance(object):
             )
         number_of_frequencies = int(round(psd_duration * sampling_frequency)) // 2 + 1
         frequency_array = np.linspace(0, sampling_frequency / 2, number_of_frequencies)
-        psd_array = np.array(
-            power_spectral_density.get_power_spectral_density_array(frequency_array), dtype=float
+        psd_array = fill_power_spectral_density_outside_band(
+            frequency_array, power_spectral_density.get_power_spectral_density_array(frequency_array),
+            minimum_frequency, maximum_frequency, fill_multiplier=fill_multiplier, fill_value=fill_value,
         )
-        replaced = ~np.isfinite(psd_array) | (frequency_array < minimum_frequency)
-        psd_array[replaced] = 0
-        psd_array[replaced] = np.max(psd_array)
         autocorrelation = autocorrelation_from_power_spectral_density(psd_array, sampling_frequency)
         return cls(autocorrelation[:int(round(duration * sampling_frequency))])
 
     @classmethod
-    def from_interferometer(cls, interferometer, psd_duration=1024):
+    def from_interferometer(cls, interferometer, psd_duration=1024, fill_multiplier=100, fill_value=None):
         """
         Set up the covariance matrix for the data and power spectral density of an interferometer
 
         Parameters
         ==========
         interferometer: bilby.gw.detector.Interferometer
-            The interferometer, with its data set. Its minimum frequency is used.
-        psd_duration: float, optional
+            The interferometer, with its data set. Its minimum and maximum
+            frequencies are used.
+        psd_duration, fill_multiplier, fill_value: float, optional
             See :code:`from_power_spectral_density`
 
         Returns
@@ -117,7 +172,10 @@ class ToeplitzNoiseCovariance(object):
             sampling_frequency=interferometer.sampling_frequency,
             duration=interferometer.duration,
             minimum_frequency=interferometer.minimum_frequency,
+            maximum_frequency=interferometer.maximum_frequency,
             psd_duration=psd_duration,
+            fill_multiplier=fill_multiplier,
+            fill_value=fill_value,
         )
 
     def inverse_product(self, vector):

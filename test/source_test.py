@@ -104,5 +104,51 @@ class TestSourceModels(unittest.TestCase):
         self.assertEqual(get_mode_array("IMRPhenomTHM", [[2, 2], [2, -2], [3, 3]]), [(2, 2), (3, 3)])
 
 
+def lalsimulation_backend_is_available():
+    try:
+        get_waveform_backend("lalsimulation")
+    except ImportError:
+        return False
+    return True
+
+
+@unittest.skipUnless(lalsimulation_backend_is_available(), "needs the modified lalsuite")
+class TestLALSimulationBackend(unittest.TestCase):
+    def assertBackendsAgree(self, source_model, **arguments):
+        """The end of the waveform can differ by some samples, where the signal is negligible"""
+        one, other = (
+            source_model(TIMES, **SOURCE_PARAMETERS, **arguments, waveform_backend=backend)
+            for backend in ("lalsimulation", "phenomxpy")
+        )
+        self.assertEqual(list(one), list(other))
+        for key in one:
+            np.testing.assert_allclose(one[key], other[key], rtol=0, atol=1e-3 * np.max(np.abs(other[key])))
+
+    def test_polarizations_agree_with_phenomxpy(self):
+        for approximant in ("IMRPhenomT", "IMRPhenomTHM"):
+            self.assertBackendsAgree(phenomt_binary_black_hole, waveform_approximant=approximant)
+
+    def test_modes_agree_with_phenomxpy(self):
+        for approximant in ("IMRPhenomT", "IMRPhenomTHM"):
+            for truncate in (True, False):
+                self.assertBackendsAgree(
+                    phenomt_binary_black_hole_modes, waveform_approximant=approximant, truncate=truncate
+                )
+
+    def test_times_in_any_order(self):
+        # Some of the times are before the start of the waveform
+        arguments = dict(
+            SOURCE_PARAMETERS, minimum_frequency=30.0, reference_frequency=30.0, waveform_backend="lalsimulation"
+        )
+        order = np.random.default_rng(0).permutation(len(TIMES))
+        ordered = phenomt_binary_black_hole(TIMES, **arguments)["plus"]
+        self.assertEqual(ordered[0], 0)
+        np.testing.assert_array_equal(phenomt_binary_black_hole(TIMES[order], **arguments)["plus"], ordered[order])
+
+    def test_can_be_pickled(self):
+        backend = pickle.loads(pickle.dumps(get_waveform_backend("lalsimulation")))
+        self.assertEqual(backend.name, "lalsimulation")
+
+
 if __name__ == "__main__":
     unittest.main()

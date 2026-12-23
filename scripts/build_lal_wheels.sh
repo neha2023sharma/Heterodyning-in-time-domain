@@ -11,7 +11,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LAL_FORK="https://github.com/neha2023sharma/lalsuite.git"
-LAL_COMMIT="a13e410022d5db89c64983c2bf9c1c1da54f7cdb"
+LAL_COMMIT="c28c8c0c6f668092dde0d243a45862ae160e5127"  # branch bilby-td-waveforms
 BUILD_DIR="$REPO_ROOT/.lal-build"
 CLONE_DIR="$BUILD_DIR/lalsuite"
 INSTALL_PREFIX="$BUILD_DIR/install"

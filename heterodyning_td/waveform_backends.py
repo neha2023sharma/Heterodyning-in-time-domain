@@ -4,10 +4,11 @@ Waveform generators for the likelihood classes. Both evaluate IMRPhenomT and IMR
 "phenomxpy" (default)
     https://gitlab.com/imrphenom-dev/phenomxpy, installed with `pip install phenomxpy`.
 "lalsimulation"
-    The SimIMRPhenomT_neha functions of the modified lalsuite, which a standard lalsuite does not have.
+    The ModelTimes functions of the modified lalsuite, which a standard lalsuite does not have.
 
-The two define the reference phase differently, by an amount that depends on the masses and spins. Use the same
-backend for the data (injection), the fiducial waveform and the templates of one analysis.
+The (2, 2) modes of the two agree to about 1e-5. However, lalsimulation finds the time of the reference frequency only
+to a relative accuracy of 1e-4, so its phase jumps by up to about 0.01 rad for some parameters. Use the same backend
+for the data (injection), the fiducial waveform and the templates of one analysis.
 """
 import os
 import sys
@@ -128,7 +129,7 @@ class PhenomxpyBackend:
     def _truncate(self, h, model, times):
         """
         Set h to zero before the 22 mode reaches minimum_frequency and after the end of the ringdown,
-        as the _truncate functions of lalsimulation do.
+        as the Truncated functions of lalsimulation do.
         """
         MasstoSecond = load_phenomxpy().utils.MasstoSecond
         start = MasstoSecond(model.pWF.tmin, model.pWF.total_mass)
@@ -242,12 +243,12 @@ class LALSimulationBackend:
 
     name = "lalsimulation"
     functions = (
-        "SimIMRPhenomT_neha_truncate",
-        "SimIMRPhenomTHM_neha_truncate",
-        "SimIMRPhenomT_neha_just_modes_truncate",
-        "SimIMRPhenomT_neha_just_modes",
-        "SimIMRPhenomTHM_Modes_neha_truncate",
-        "SimIMRPhenomTHM_Modes_neha",
+        "SimIMRPhenomTModelTimesTruncated",
+        "SimIMRPhenomTHMModelTimesTruncated",
+        "SimIMRPhenomTModesModelTimesTruncated",
+        "SimIMRPhenomTModesModelTimes",
+        "SimIMRPhenomTHMModesModelTimesTruncated",
+        "SimIMRPhenomTHMModesModelTimes",
     )
 
     def __init__(self):
@@ -296,9 +297,9 @@ class LALSimulationBackend:
         lal, ls = _load_lalsimulation()
         m1_SI, m2_SI, times_lal_sequence = self._get_masses_and_times(parameters, times)
         if modes is None:
-            generate, lalparams = ls.SimIMRPhenomT_neha_truncate, None
+            generate, lalparams = ls.SimIMRPhenomTModelTimesTruncated, None
         else:
-            generate = ls.SimIMRPhenomTHM_neha_truncate
+            generate = ls.SimIMRPhenomTHMModelTimesTruncated
             lalparams = self._get_lalparams([(ell, sign * m) for ell, m in modes for sign in (1, -1)])
         h = generate(
             m1_SI,
@@ -323,9 +324,9 @@ class LALSimulationBackend:
         lal, ls = _load_lalsimulation()
         m1_SI, m2_SI, times_lal_sequence = self._get_masses_and_times(parameters, times)
         generate = (
-            ls.SimIMRPhenomT_neha_just_modes_truncate
+            ls.SimIMRPhenomTModesModelTimesTruncated
             if truncate
-            else ls.SimIMRPhenomT_neha_just_modes
+            else ls.SimIMRPhenomTModesModelTimes
         )
         h = generate(
             m1_SI,
@@ -340,7 +341,7 @@ class LALSimulationBackend:
             times_lal_sequence,
             None,
         )
-        return h.mode.data.data
+        return h.mode.data.data.copy()
 
     def lm_modes(self, parameters, times, minimum_frequency, reference_frequency, delta_time, modes, truncate=True):
         """
@@ -350,9 +351,9 @@ class LALSimulationBackend:
         lal, ls = _load_lalsimulation()
         m1_SI, m2_SI, times_lal_sequence = self._get_masses_and_times(parameters, times)
         generate = (
-            ls.SimIMRPhenomTHM_Modes_neha_truncate
+            ls.SimIMRPhenomTHMModesModelTimesTruncated
             if truncate
-            else ls.SimIMRPhenomTHM_Modes_neha
+            else ls.SimIMRPhenomTHMModesModelTimes
         )
         h = generate(
             m1_SI,

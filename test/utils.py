@@ -1,4 +1,5 @@
 import bilby
+import numpy as np
 from heterodyning_td import (
     TimeDomainGravitationalWaveTransient,
     TimeDomainWaveformGenerator,
@@ -40,6 +41,17 @@ def get_covariances(names):
         if name not in _covariances:
             _covariances[name] = ToeplitzNoiseCovariance.from_interferometer(get_interferometers([name])[0])
     return {name: _covariances[name] for name in names}
+
+
+def get_covariance_of_earlier_code(name):
+    """Noise covariance matrix with the maximum of the power spectral density in the band used below 20 Hz"""
+    interferometer = get_interferometers([name])[0]
+    psd = interferometer.power_spectral_density
+    frequencies = np.linspace(0, SAMPLING_FREQUENCY / 2, 1024 * SAMPLING_FREQUENCY // 2 + 1)
+    in_band = psd.get_power_spectral_density_array(frequencies)[frequencies >= 20]
+    return ToeplitzNoiseCovariance.from_interferometer(
+        interferometer, fill_value=np.max(in_band[np.isfinite(in_band)])
+    )
 
 
 def get_exact_likelihood(modes, names=("H1", "L1"), zero_noise=True):

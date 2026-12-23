@@ -28,7 +28,7 @@ class TimeDomainGravitationalWaveTransient(GravitationalWaveTransient):
     noise_covariances: dict, optional
         The :code:`heterodyning_td.covariance.ToeplitzNoiseCovariance` of each
         interferometer, labelled by its name. By default they are computed from the power
-        spectral densities and minimum frequencies of the interferometers. Pass
+        spectral densities and frequency bands of the interferometers. Pass
         the attribute :code:`noise_covariances` of another likelihood to avoid
         computing them again.
     distance_marginalization: bool, optional

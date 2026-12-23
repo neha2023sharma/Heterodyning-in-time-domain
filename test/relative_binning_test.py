@@ -16,7 +16,7 @@ from heterodyning_td.likelihood.relative import get_safe_fiducial_parameters
 from .utils import (
     ALL_MODES,
     PARAMETERS,
-    get_covariances,
+    get_covariance_of_earlier_code,
     get_exact_likelihood,
     get_interferometers,
     get_waveform_generator,
@@ -64,7 +64,7 @@ class TestReferenceValues(unittest.TestCase):
                 waveform_generator = get_waveform_generator(CASES[case][1])
                 inject_time_domain_signal(interferometers, injection_parameters, waveform_generator)
                 exact = TimeDomainGravitationalWaveTransient(
-                    interferometers, waveform_generator, noise_covariances=get_covariances([name])
+                    interferometers, waveform_generator, noise_covariances={name: get_covariance_of_earlier_code(name)}
                 )
                 relative = get_relative_likelihood(exact, case, reference["fiducial_parameters"])
                 np.testing.assert_array_equal(relative.bin_edge_indices[name], expected["bin_edge_indices"])
