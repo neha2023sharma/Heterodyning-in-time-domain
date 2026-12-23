@@ -20,6 +20,8 @@ import sys
 import numpy as np
 from bilby.core.utils import logger
 
+from .surrogates import SURROGATE_MODES, SurrogateBackend
+
 MODIFIED_LALSUITE_URL = "https://github.com/neha2023sharma/lalsuite"
 SUPPORTED_MODES = [(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)]
 
@@ -488,15 +490,24 @@ class LALSimulationBackend:
         ])
 
 
-def get_waveform_backend(name):
+def get_waveform_backend(name=None, approximant="IMRPhenomTHM"):
     """
-    Waveform backend for the given name, "phenomxpy" or "lalsimulation".
+    Waveform backend of an approximant
+
+    Parameters
+    ==========
+    name: str, optional
+        "phenomxpy" or "lalsimulation" for the IMRPhenomT family, "gwsurrogate" for the surrogates. By default
+        the approximant determines it, with phenomxpy for the IMRPhenomT family.
+    approximant: str, optional
+        The waveform approximant
     """
-    backends = {
-        backend.name: backend for backend in (PhenomxpyBackend, LALSimulationBackend)
-    }
+    if approximant in SURROGATE_MODES:
+        backends = {SurrogateBackend.name: lambda: SurrogateBackend(approximant)}
+    else:
+        backends = {backend.name: backend for backend in (PhenomxpyBackend, LALSimulationBackend)}
+    if name is None:
+        name = next(iter(backends))
     if name not in backends:
-        raise ValueError(
-            f"Unknown waveform_backend {name!r}. Choose one of {list(backends)}."
-        )
+        raise ValueError(f"Unknown waveform_backend {name!r} for {approximant}. Choose one of {list(backends)}.")
     return backends[name]()

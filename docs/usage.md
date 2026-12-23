@@ -77,6 +77,7 @@ The default bins depend on the waveform. The number of bins is for H1 and 4 s of
 | IMRPhenomT, IMRPhenomTHM | (1.0, 0.5) | (4, 8, 100) | (0.02, 0.05) | about 85 |
 | IMRPhenomTP, IMRPhenomTPHM with phenomxpy | (0.6, 0.6) | (1, 5, 100) | (0.03, 0.1) | about 167 |
 | IMRPhenomTP, IMRPhenomTPHM with lalsimulation | (0.5, 0.1) | (1, 5, 100) | (0.03, 0.1) | about 195 |
+| NRHybSur3dq8, NRHybSur2dq15 | (0.6, 0.6) | (1, 5, 100) | (0.03, 0.1) | about 167 |
 
 The first setting is from Aditya Vijaykumar's code for higher modes. To use other bins, pass `epsilon`, `spacing` and `spacing_times` to the likelihood.
 
@@ -90,6 +91,7 @@ These are the largest errors of ln L for IMRPhenom waveforms, for at least 31 si
 
 - **Precessing spins** need bins that are one sample wide just after the peak. With lalsimulation these waveforms are not smooth, and the likelihood gives a warning if its bins are wider than the default.
 - **Higher modes** make the number of bins matter for the speed, since a matrix with all the modes and bins is multiplied in each call. For IMRPhenomTHM, three detectors and 2 s of data at 4096 Hz, a call takes about 0.7 ms with the default (84 bins there) and 2.4 to 3 ms with the setting for 167 bins (236 bins there).
+- **The surrogates** were tested with 12 signals and 15 templates each. The largest errors with 167 bins are 0.08 for NRHybSur3dq8 and 0.03 for NRHybSur2dq15, and with 85 bins 2.3 and 0.06.
 - **The number of bins depends on the sampling frequency**, since `spacing` is a number of samples.
 - **Signals that start inside the data** are not included here. Relative binning is not accurate for them with any bins, and the likelihood gives a warning.
 
