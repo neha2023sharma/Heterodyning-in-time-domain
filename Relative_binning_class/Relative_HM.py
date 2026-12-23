@@ -10,8 +10,6 @@ The bins are set up as in RelativeBinningLikelihood22, and `frame` has the same 
 """
 import numpy as np
 import lal
-import lalsimulation as ls
-from bilby.gw.conversion import chirp_mass_and_mass_ratio_to_component_masses
 from exact import ExactLikelihoodTimeDomain
 from relative_binning import RelativeBinningLikelihood22
 from Spline_summary_data import (
@@ -47,8 +45,7 @@ class RelativeBinningLikelihoodHM(RelativeBinningLikelihood22):
     modes_to_activate : list of tuples, optional (default=[(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)])
         List of (l, m) modes with m > 0 to include. The modes (l, -m) are always included as well.
 
-    See RelativeBinningLikelihood22 for the other parameters. There is no `waveform_backend`: the separate modes come
-    from the modified lalsimulation, so the injection does too.
+    See RelativeBinningLikelihood22 for the other parameters.
     """
 
     def __init__(
@@ -73,12 +70,13 @@ class RelativeBinningLikelihoodHM(RelativeBinningLikelihood22):
         time_split_per_detector={"H1": -0.02, "L1": -0.02, "V1": -0.02},
         priors=None,
         frame="geocent",
+        waveform_backend="phenomxpy",
         spline_degree=3,
         modes_to_activate=[(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)],
     ):
-        self.modes_to_activate = [tuple(mode) for mode in modes_to_activate]
+        # Each mode once, since its (l, -m) is added in the likelihood
+        self.modes_to_activate = list(dict.fromkeys((l, abs(m)) for l, m in modes_to_activate))
         self.sign_minus_m = np.array([(-1) ** l for l, _ in self.modes_to_activate])
-        self.create_lalparams_with_modes()
         super().__init__(
             time,
             Detectors_list,
@@ -96,32 +94,12 @@ class RelativeBinningLikelihoodHM(RelativeBinningLikelihood22):
             time_split_per_detector=time_split_per_detector,
             priors=priors,
             frame=frame,
+            waveform_backend=waveform_backend,
             spline_degree=spline_degree,
-            waveform_backend="lalsimulation",
         )
 
     # The polarizations with all the modes are those of the exact likelihood
     waveform = ExactLikelihoodTimeDomain.waveform
-
-    def create_lalparams_with_modes(self):
-        """
-        Sets the LAL dictionary with the modes (l, m) only.
-        """
-        ModeArray = ls.SimInspiralCreateModeArray()
-        for l, m in self.modes_to_activate:
-            ls.SimInspiralModeArrayActivateMode(ModeArray, l, m)
-        self.lalParams_positive_m = lal.CreateDict()
-        ls.SimInspiralWaveformParamsInsertModeArray(self.lalParams_positive_m, ModeArray)
-
-    # LAL dictionaries cannot be pickled, which sampling with several processes can require
-    def __getstate__(self):
-        state = self.__dict__.copy()
-        del state["lalParams_positive_m"]
-        return state
-
-    def __setstate__(self, state):
-        self.__dict__.update(state)
-        self.create_lalparams_with_modes()
 
     def waveform_lm_modes(self, parameters, Time_array, dT=1 / 4096.0, truncate=True):
         """
@@ -141,35 +119,9 @@ class RelativeBinningLikelihoodHM(RelativeBinningLikelihood22):
         hlm : 2D array
             Modes in the order of modes_to_activate, of shape (number of modes, number of times)
         """
-        m1, m2 = chirp_mass_and_mass_ratio_to_component_masses(
-            parameters["chirp_mass"], parameters["mass_ratio"]
+        return self.waveform_backend.lm_modes(
+            parameters, Time_array, self.fmin, self.fref, dT, self.modes_to_activate, truncate=truncate
         )
-        Time_array_lal_sequence = lal.CreateREAL8Sequence(len(Time_array))
-        Time_array_lal_sequence.data = Time_array / ((m1 + m2) * lal.MTSUN_SI)
-        generate_modes = (
-            ls.SimIMRPhenomTHM_Modes_neha_truncate
-            if truncate
-            else ls.SimIMRPhenomTHM_Modes_neha
-        )
-        modes = generate_modes(
-            m1 * lal.MSUN_SI,
-            m2 * lal.MSUN_SI,
-            parameters["chi_1"],
-            parameters["chi_2"],
-            parameters["luminosity_distance"] * 1e6 * lal.PC_SI,
-            dT,
-            self.fmin,
-            self.fref,
-            parameters["phase"],
-            Time_array_lal_sequence,
-            self.lalParams_positive_m,
-        )
-        hlm = np.empty((len(self.modes_to_activate), len(Time_array)), dtype=complex)
-        mode = modes
-        while mode is not None:
-            hlm[self.modes_to_activate.index((mode.l, mode.m))] = mode.mode.data.data
-            mode = mode.next
-        return hlm
 
     def time_shift(self, parameters, detector):
         """

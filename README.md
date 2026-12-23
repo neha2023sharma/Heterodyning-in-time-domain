@@ -174,9 +174,9 @@ uv run --group test-integration pytest tests/test_waveform_backends.py -v
 uv run --group test-integration pytest tests/ -v
 ```
 
-169 tests total: 45 unit tests covering GS math, binning geometry and the summary data, 108 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations, and 16 tests of the waveform backends.
+172 tests total: 45 unit tests covering GS math, binning geometry and the summary data, 108 integration tests covering both exact and relative-binning likelihoods in H1-frame and geocentric-frame configurations, and 19 tests of the waveform backends.
 
-The scripts in `tests/regression` compare the relative likelihoods with the exact one and with earlier commits, and are run one by one.
+The scripts in `tests/regression` compare the relative likelihoods with the exact one and with earlier commits, and are run one by one. They need the lalsuite build, and use it for the waveforms unless `RB_BACKEND=phenomxpy` is set.
 
 ---
 

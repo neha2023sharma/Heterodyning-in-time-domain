@@ -26,6 +26,7 @@ RELATIVE = {
     "Relative_22_H1_frame": "RelativeBinningTimeDomainH1detectorframe",
     "Relative_22_geocent_time": "RelativeBinningTimeDomainGeocentTimeFrame",
 }
+HIGHER_MODES = {"Relative_HM": "RelativeBinningLikelihoodHM"}
 EXACT = {
     "Exact_H1_frame": "ExactLikelihoodTimeDomainH1detectorframe",
     "Exact_geocent_time": "ExactLikelihoodTimeDomainGeocentTimeFrame",
@@ -91,7 +92,7 @@ def compare_waveforms(old, new, number, rng):
         fref = rng.choice([fmin, fmin * rng.uniform(0.3, 1), fmin * rng.uniform(1, 4)])
         times, dT = random_times(rng), 1 / rng.choice([2048.0, 4096.0, 16384.0])
         modes = random_modes(rng)
-        for module, name in {**RELATIVE, **EXACT}.items():
+        for module, name in {**RELATIVE, **EXACT, **HIGHER_MODES}.items():
             objects = []
             for classes in (old, new):
                 likelihood_class = getattr(classes[module], name)
@@ -100,13 +101,15 @@ def compare_waveforms(old, new, number, rng):
                 likelihood.modes_to_activate = modes
                 likelihood.waveform_backend = backend
                 objects.append(likelihood)
-            methods = ["waveform"]
-            if module in EXACT:
-                run(objects[0].create_lalparams_with_modes)
+            methods = [("waveform", {})]
+            if module in RELATIVE:
+                methods += [("waveform_22_modes", {}), ("waveform_22_modes_fiducial", {})]
             else:
-                methods += ["waveform_22_modes", "waveform_22_modes_fiducial"]
-            for method in methods:
-                a, b = (run(getattr(o, method), parameters, times, dT=dT) for o in objects)
+                run(objects[0].create_lalparams_with_modes)
+            if module in HIGHER_MODES:
+                methods += [("waveform_lm_modes", dict(truncate=truncate)) for truncate in (True, False)]
+            for method, arguments in methods:
+                a, b = (run(getattr(o, method), parameters, times, dT=dT, **arguments) for o in objects)
                 different, size = differences(a, b)
                 count["calls"] += 1
                 count["values"] += size
@@ -119,7 +122,7 @@ def compare_waveforms(old, new, number, rng):
 def compare_likelihoods(old, new, number, rng):
     count = Counter()
     failures = []
-    ignored = {"waveform_backend", "lalParams", "Detectors_list"}
+    ignored = {"waveform_backend", "lalParams", "lalParams_positive_m", "Detectors_list"}
     for i in range(number):
         duration = float(rng.choice([0.5, 1.0]))
         names = [("H1",), ("H1", "L1"), ("H1", "L1", "V1")][rng.integers(3)]
@@ -154,6 +157,11 @@ def compare_likelihoods(old, new, number, rng):
         ]
         cases = [(module, name, settings) for module, name in RELATIVE.items()]
         cases += [(module, name, dict(modes_to_activate=random_modes(rng))) for module, name in EXACT.items()]
+        cases += [
+            (module, name, dict(settings, frame=frame, modes_to_activate=random_modes(rng)))
+            for module, name in HIGHER_MODES.items()
+            for frame in ("H1", "geocent")
+        ]
         cases += [
             (module, "Set_Fiducial_parameters", dict(fiducial_parameters=fiducial, priors={}))
             for module in RELATIVE

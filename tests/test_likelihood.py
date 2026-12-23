@@ -941,8 +941,7 @@ class TestHigherModes:
     def test_22_mode_alone_matches_22_class(self, higher_modes_setup):
         injection, kwargs = higher_modes_setup
         kwargs = dict(kwargs, fiducial_parameters=injection, spacing=[4, 8, 100], spacing_times=[0.02, 0.05])
-        # The higher-mode class always uses lalsimulation, which defines the reference phase differently from phenomxpy
-        relbin_22 = RelativeBinningLikelihood22(waveform_backend="lalsimulation", **kwargs)
+        relbin_22 = RelativeBinningLikelihood22(**kwargs)
         relbin_hm = RelativeBinningLikelihoodHM(
             epsilon_array_per_detector={k: np.array([0.5, 0.1]) for k in DETECTORS},
             modes_to_activate=[(2, 2)], **kwargs,

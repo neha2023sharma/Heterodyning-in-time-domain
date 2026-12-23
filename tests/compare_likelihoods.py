@@ -3,19 +3,21 @@
 """
 Relative against exact log likelihood with each waveform backend, and the log likelihoods of the backends against each other,
 for zero-noise injections. The bins have the default settings. It needs the modified lalsuite.
+With `hm`, the likelihoods have all the modes of IMRPhenomTHM instead of the 22 mode only.
 
-python tests/compare_likelihoods.py [H1|geocent] [CONFIGURATION ...] [OUTPUT.npz]
+python tests/compare_likelihoods.py [H1|geocent] [hm] [CONFIGURATION ...] [OUTPUT.npz]
 """
 import contextlib
 import io
 import sys
 import warnings
 import numpy as np
-from comparison_tools import CLASS_DIRECTORY, INJECTION, Detector, inverse_covariance
+from comparison_tools import ALL_MODES, CLASS_DIRECTORY, INJECTION, Detector, inverse_covariance
 
 sys.path.insert(0, CLASS_DIRECTORY)
 from exact import ExactLikelihoodTimeDomain
 from relative_binning import RelativeBinningLikelihood22
+from Relative_HM import RelativeBinningLikelihoodHM
 
 warnings.filterwarnings("ignore")
 HL, HLV = ("H1", "L1"), ("H1", "L1", "V1")
@@ -44,7 +46,7 @@ def phase_offset(exact, times, parameters):
     return np.angle(np.vdot(h["lalsimulation"], h["phenomxpy"]))
 
 
-def compare(name, frame="H1"):
+def compare(name, frame="H1", higher_modes=False):
     change, duration, detectors, fmin, fref, fiducial_offset = CONFIGURATIONS[name]
     injection = dict(INJECTION, **change)
     x, y = inverse_covariance(duration, detectors)
@@ -62,15 +64,17 @@ def compare(name, frame="H1"):
         frame=frame,
     )
     exact, relative = {}, {}
+    relative_class = RelativeBinningLikelihoodHM if higher_modes else RelativeBinningLikelihood22
+    modes = ALL_MODES if higher_modes else [(2, 2)]
     width = None
     for backend in ("phenomxpy", "lalsimulation"):
         with contextlib.redirect_stdout(io.StringIO()):
-            exact[backend] = ExactLikelihoodTimeDomain(waveform_backend=backend, **arguments)
+            exact[backend] = ExactLikelihoodTimeDomain(waveform_backend=backend, modes_to_activate=modes, **arguments)
             if width is None:
                 snr = exact[backend].compute_SNR_TD_and_waveform_data()[1]
                 width = 1.2e-3 * injection["chirp_mass"] ** (8 / 3) / snr
             fiducial = dict(injection, chirp_mass=injection["chirp_mass"] + fiducial_offset * width)
-            relative[backend] = RelativeBinningLikelihood22(
+            relative[backend] = relative_class(
                 fiducial_parameters=fiducial, waveform_backend=backend, **arguments
             )
     rng = np.random.default_rng(5)
@@ -111,16 +115,17 @@ def compare(name, frame="H1"):
 
 if __name__ == "__main__":
     frame = "geocent" if "geocent" in sys.argv else "H1"
+    higher_modes = "hm" in sys.argv
     names = [name for name in sys.argv[1:] if name in CONFIGURATIONS]
     output = {}
     for name in names or CONFIGURATIONS:
-        snr, rows = compare(name, frame)
+        snr, rows = compare(name, frame, higher_modes)
         offset, exact_p, relative_p, exact_l, relative_l, aligned_p = rows.T
         output[name] = rows
         near = exact_l > exact_l[0] - 15
         largest = lambda values: f"{np.max(np.abs(values)[near]):.3g}"
         print(
-            f"{name}, {frame} frame: SNR {snr:.0f}, {near.sum()} of {len(rows)} within 15 of the peak. Largest |difference| of these: "
+            f"{name}, {'all modes' if higher_modes else '22 mode'}, {frame} frame: SNR {snr:.0f}, {near.sum()} of {len(rows)} within 15 of the peak. Largest |difference| of these: "
             f"relative - exact {largest(relative_p - exact_p)} (phenomxpy), {largest(relative_l - exact_l)} (lalsimulation); "
             f"phenomxpy - lalsimulation {largest(exact_p - exact_l)}, with the phase aligned {largest(aligned_p - exact_l)}. "
             f"At the injection: relative - exact {relative_p[0] - exact_p[0]:+.2g} (phenomxpy), {relative_l[0] - exact_l[0]:+.2g} (lalsimulation)",

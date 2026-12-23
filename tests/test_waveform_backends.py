@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import lal
 import numpy as np
 
 sys.path.append(
@@ -22,6 +23,7 @@ import Exact_geocent_time
 import Exact_H1_frame
 import Relative_22_geocent_time
 import Relative_22_H1_frame
+import Relative_HM
 from Waveform_backends import (
     LALSimulationBackend,
     PhenomxpyBackend,
@@ -118,6 +120,8 @@ def test_phenomxpy_is_the_default():
         (Relative_22_H1_frame.Set_Fiducial_parameters, dict(fiducial, priors={})),
         (Relative_22_geocent_time.RelativeBinningTimeDomainGeocentTimeFrame, fiducial),
         (Relative_22_geocent_time.Set_Fiducial_parameters, dict(fiducial, priors={})),
+        (Relative_HM.RelativeBinningTimeDomainHMH1detectorframe, fiducial),
+        (Relative_HM.RelativeBinningTimeDomainHMGeocentTimeFrame, fiducial),
     ):
         likelihood = likelihood_class(**likelihood_arguments(), **arguments)
         assert likelihood.waveform_backend.name == "phenomxpy"
@@ -136,6 +140,12 @@ def test_truncation():
         for modes in (None, [(2, 2)], ALL_MODES):
             h = backend.strain(PARAMETERS, TIMES, 20, 20, DT, modes=modes)
             assert np.array_equal(np.flatnonzero(h), inside)
+        full = backend.lm_modes(PARAMETERS, TIMES, 20, 20, DT, ALL_MODES, truncate=False)
+        hlm = backend.lm_modes(PARAMETERS, TIMES, 20, 20, DT, ALL_MODES)
+        assert np.all(full != 0)
+        for h, h_full in zip(hlm, full):
+            assert np.array_equal(np.flatnonzero(h), inside)
+            assert np.array_equal(h[inside], h_full[inside])
 
 
 def test_strain_is_the_sum_of_the_22_modes():
@@ -151,6 +161,31 @@ def test_strain_is_the_sum_of_the_22_modes():
         for modes in (None, [(2, 2)], [(2, -2)]):
             h = backend.strain(PARAMETERS, TIMES, 10, 20, DT, modes=modes)
             assert np.allclose(h, expected, rtol=0, atol=1e-10 * np.max(np.abs(h)))
+
+
+def spherical_harmonics(l, m):
+    return [
+        lal.SpinWeightedSphericalHarmonic(
+            PARAMETERS["theta_jn"], np.pi / 2 - PARAMETERS["phase"], -2, l, sign * m
+        )
+        for sign in (1, -1)
+    ]
+
+
+def test_strain_is_the_sum_of_the_separate_modes():
+    for backend in BACKENDS:
+        for modes in ([(2, 2)], [(3, 3)], [(4, 4), (2, 1)], ALL_MODES, ALL_MODES[::-1]):
+            hlm = backend.lm_modes(PARAMETERS, TIMES, 10, 20, DT, modes)
+            assert hlm.shape == (len(modes), len(TIMES))
+            expected = 0
+            for (l, m), h in zip(modes, hlm):
+                Y_lm, Y_l_minus_m = spherical_harmonics(l, m)
+                expected = expected + Y_lm * h + Y_l_minus_m * (-1) ** l * np.conj(h)
+            h = backend.strain(PARAMETERS, TIMES, 10, 20, DT, modes=modes)
+            assert np.allclose(h, expected, rtol=0, atol=1e-10 * np.max(np.abs(h)))
+        h22 = backend.mode_22(PARAMETERS, TIMES, 10, 20, DT)
+        hlm = backend.lm_modes(PARAMETERS, TIMES, 10, 20, DT, [(3, 3), (2, 2)])
+        assert np.allclose(hlm[1], h22, rtol=0, atol=1e-10 * np.max(np.abs(h22)))
 
 
 def test_model_is_kept_only_for_the_same_input():
@@ -169,6 +204,24 @@ def test_model_is_kept_only_for_the_same_input():
     model = backend._model
     backend.strain(parameters, TIMES + 0.01, 15, 20, DT, modes=[(3, 3)])
     assert backend._model is model
+    # The separate modes do not depend on the inclination and phase, and must not be mixed up with the strain
+    for change in ({}, {"theta_jn": 0.3}, {"phase": 2.0}, {"chi_1": 0.5}):
+        parameters.update(change)
+        for modes in (ALL_MODES, [(3, 3)], [(2, 1)]):
+            reference._model_key = None
+            assert np.array_equal(
+                backend.lm_modes(parameters, TIMES, 15, 20, DT, modes),
+                reference.lm_modes(parameters, TIMES, 15, 20, DT, modes),
+            )
+            model = backend._model
+            changed = dict(parameters, theta_jn=0.1, phase=0.4)
+            backend.lm_modes(changed, TIMES, 15, 20, DT, modes)
+            assert backend._model is model
+        reference._model_key = None
+        assert np.array_equal(
+            backend.strain(parameters, TIMES, 15, 20, DT, modes=[(2, 2), (2, 1)]),
+            reference.strain(parameters, TIMES, 15, 20, DT, modes=[(2, 2), (2, 1)]),
+        )
 
 
 def test_inputs_are_not_modified():
@@ -178,15 +231,24 @@ def test_inputs_are_not_modified():
         parameters, modes = PARAMETERS.copy(), ALL_MODES.copy()
         for truncate in (True, False):
             backend.mode_22(parameters, times, 20, 20, DT, truncate=truncate)
+            backend.lm_modes(parameters, times, 20, 20, DT, modes, truncate=truncate)
         for chosen in (None, modes):
             backend.strain(parameters, times, 20, 20, DT, modes=chosen)
         assert parameters == PARAMETERS and list(parameters) == list(PARAMETERS)
         assert modes == ALL_MODES and np.array_equal(times, TIMES)
 
 
+def lm_modes_of(backend):
+    return lambda *arguments, **keywords: backend.lm_modes(*arguments, ALL_MODES, **keywords)
+
+
+def strain_with_all_modes_of(backend):
+    return lambda *arguments: backend.strain(*arguments, modes=ALL_MODES)
+
+
 def test_changing_the_output_does_not_change_the_next_call():
     for backend in BACKENDS:
-        for generate in (backend.mode_22, backend.strain):
+        for generate in (backend.mode_22, backend.strain, lm_modes_of(backend)):
             h = generate(PARAMETERS, TIMES, 10, 20, DT)
             expected = h.copy()
             h[:] = 0
@@ -197,10 +259,11 @@ def test_times_can_be_any_array():
     rng = np.random.default_rng(0)
     order = rng.permutation(len(TIMES))
     backend = PhenomxpyBackend()
-    for generate in (backend.mode_22, backend.strain):
+    # phenomxpy itself returns wrong higher modes if the times do not increase
+    for generate in (backend.mode_22, backend.strain, strain_with_all_modes_of(backend), lm_modes_of(backend)):
         h = generate(PARAMETERS, TIMES, 20, 20, DT)
         for index in (order, slice(None, None, 7), slice(None, None, -1), slice(5000, 5001)):
-            assert np.array_equal(generate(PARAMETERS, TIMES[index], 20, 20, DT), h[index])
+            assert np.array_equal(generate(PARAMETERS, TIMES[index], 20, 20, DT), h[..., index])
         assert np.array_equal(
             generate(PARAMETERS, np.array([-1, 0]), 10, 20, DT),
             generate(PARAMETERS, np.array([-1.0, 0.0]), 10, 20, DT),
@@ -279,6 +342,13 @@ def test_equal_masses():
             for modes in (None, ALL_MODES):
                 h = backend.strain(parameters, TIMES, 10, 20, DT, modes=modes)
                 assert np.all(np.isfinite(h)) and np.any(h != 0)
+            # The modes with odd m vanish
+            for modes in (ALL_MODES, [(3, 3)], [(2, 1), (4, 4)]):
+                hlm = backend.lm_modes(parameters, TIMES, 10, 20, DT, modes)
+                largest = np.max(np.abs(hlm), axis=1)
+                assert np.all(np.isfinite(hlm))
+                for (l, m), amplitude in zip(modes, largest):
+                    assert amplitude < 1e-29 if m % 2 else amplitude > 1e-23
 
 
 def test_mass_ratio_above_one_exchanges_the_objects():
@@ -289,6 +359,9 @@ def test_mass_ratio_above_one_exchanges_the_objects():
             h = backend.strain(swapped, TIMES, 10, 20, DT, modes=modes)
             expected = backend.strain(PARAMETERS, TIMES, 10, 20, DT, modes=modes)
             assert np.allclose(h, expected, rtol=0, atol=1e-6 * np.max(np.abs(h)))
+        hlm = backend.lm_modes(swapped, TIMES, 10, 20, DT, ALL_MODES)
+        expected = backend.lm_modes(PARAMETERS, TIMES, 10, 20, DT, ALL_MODES)
+        assert np.allclose(hlm, expected, rtol=0, atol=1e-6 * np.max(np.abs(hlm)))
 
 
 def test_phenomxpy_input_errors():
@@ -299,6 +372,16 @@ def test_phenomxpy_input_errors():
         except ValueError:
             continue
         raise AssertionError("ValueError not raised")
+
+
+def test_unsupported_modes_raise():
+    for backend in BACKENDS:
+        try:
+            backend.lm_modes(PARAMETERS, TIMES, 10, 20, DT, [(2, 2), (3, 2)])
+        except ValueError as error:
+            assert "(3, 2)" in str(error)
+        else:
+            raise AssertionError("ValueError not raised")
 
 
 def test_backends_agree():
@@ -323,6 +406,13 @@ def test_backends_agree():
             reference = lalsimulation.strain(parameters, TIMES, 10, 20, DT, modes=modes)
             error = np.max(np.abs(h - reference)) / np.max(np.abs(reference))
             assert error < 2e-3, (change, modes, error)
+        for truncate in (True, False):
+            hlm, reference = (
+                b.lm_modes(parameters, TIMES, 10, 20, DT, ALL_MODES, truncate=truncate) for b in BACKENDS
+            )
+            for (l, m), h, h_reference in zip(ALL_MODES, hlm, reference):
+                error = np.max(np.abs(h * np.exp(1j * m * shift) - h_reference))
+                assert error < 2e-3 * np.max(np.abs(h_reference)), (change, l, m, error)
 
 
 def test_likelihood_classes():
@@ -355,6 +445,43 @@ def test_likelihood_classes():
                     values.append(likelihood.log_likelihood_ratio({**PARAMETERS, **change}))
                 assert 100 < values[0] < 1000, values
                 assert abs(values[1] - values[0]) < tolerance, (backend.name, change, values)
+
+
+def test_higher_mode_class():
+    arguments = likelihood_arguments()
+    injection = dict(PARAMETERS, mass_ratio=0.5, theta_jn=1.1)
+    arguments["injection_parameters"] = injection
+    for backend in BACKENDS:
+        for frame in ("H1", "geocent"):
+            exact = Exact_H1_frame.ExactLikelihoodTimeDomain(
+                waveform_backend=backend.name, frame=frame, modes_to_activate=ALL_MODES, **arguments
+            )
+            settings = dict(
+                fiducial_parameters=injection,
+                spacing=np.array([10, 10, 100]),
+                epsilon_array_per_detector={k: np.array([2.0, 1.0]) for k in ("H1", "L1")},
+                waveform_backend=backend.name,
+                frame=frame,
+                **arguments
+            )
+            relative = Relative_HM.RelativeBinningLikelihoodHM(**settings)
+            # A mode counts once, also if it is given twice or together with (l, -m)
+            repeated = Relative_HM.RelativeBinningLikelihoodHM(
+                modes_to_activate=[[2, 2], [2, 1], [2, 2], [3, 3], [3, -3], [4, 4], [5, 5]], **settings
+            )
+            # Equal masses and spins, for which the modes with odd m vanish, last
+            for change in ({}, {"chirp_mass": 28.01, "phase": 1.2}, {"mass_ratio": 1.0, "chi_1": 0.1, "chi_2": 0.1}):
+                parameters = {**injection, **change}
+                values = []
+                for likelihood in (exact, relative, repeated):
+                    likelihood = pickle.loads(pickle.dumps(likelihood))
+                    values.append(likelihood.log_likelihood_ratio(parameters))
+                    assert values[-1] == likelihood.log_likelihood_ratio(**parameters)
+                assert values[2] == values[1]
+                if "mass_ratio" not in change:
+                    assert values[0] > 50
+                    assert abs(values[1] - values[0]) < 0.05, (backend.name, frame, change, values)
+                assert np.all(np.isfinite(values))
 
 
 def test_fiducial_parameters_use_the_backend():

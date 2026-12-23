@@ -7,6 +7,10 @@ https://github.com/neha2023sharma/Heterodyning-in-time-domain/pull/3 but without
 
 The modified lalsimulation (https://github.com/neha2023sharma/lalsuite, commit a13e410022) is needed. If the installed
 lalsimulation does not have its functions, set RB_HARNESS to a folder with harness_hm.py, which patches them in.
+The classes of this checkout use the same waveforms as those of the earlier commits, waveform_backend="lalsimulation", unless another
+backend is given in RB_BACKEND. With RB_BACKEND=phenomxpy only the comparisons within this checkout are meaningful, since the backends
+define the reference phase differently.
+
 x and y are computed for the design PSDs of bilby, and cached in RB_CACHE (default: a folder in the temporary directory).
 """
 import contextlib
@@ -39,6 +43,7 @@ MAIN = "3fbdd21"
 UPSTREAM = "a56f245"
 FIXED = "Truncate the templates of the relative likelihood at fmin again"  # subject of the last commit with fixes
 CACHE = os.environ.get("RB_CACHE", os.path.join(tempfile.gettempdir(), "relative_binning_tests"))
+BACKEND = os.environ.get("RB_BACKEND", "lalsimulation")
 FS = 4096
 T0 = 1126259462.4
 ALL_MODES = [(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)]
@@ -110,7 +115,7 @@ def load(which, frame="H1"):
                     out.write(code)
         folder = _folders[which]
     for m in list(sys.modules):
-        if m in ("base", "exact", "relative_binning") or m.startswith(("Relative_22", "Relative_HM", "Exact_", "Spline_summary")):
+        if m in ("base", "exact", "relative_binning", "Waveform_backends") or m.startswith(("Relative_22", "Relative_HM", "Exact_", "Spline_summary")):
             del sys.modules[m]
     sys.path.insert(0, folder)
     H = None
@@ -206,6 +211,8 @@ def build(cls, seconds, injection, fiducial=None, detectors=("H1", "L1", "V1"), 
     if split is not None:
         kwargs["time_split_per_detector"] = dict.fromkeys(detectors, split)
     kwargs = {"fmin": 10, "fref": 20, **kwargs}
+    if "waveform_backend" in arguments(cls):
+        kwargs.setdefault("waveform_backend", BACKEND)
     with quiet():
         return cls(*first, injection, {}, dict(zip(detectors, xs)), dict(zip(detectors, ys)), strain, **kwargs)
 

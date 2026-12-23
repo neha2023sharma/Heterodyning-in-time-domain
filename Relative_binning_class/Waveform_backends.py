@@ -14,9 +14,11 @@ backend for the data (injection), the fiducial waveform and the templates of one
 import os
 import sys
 import warnings
+import numpy as np
 from bilby.gw.conversion import chirp_mass_and_mass_ratio_to_component_masses
 
 MODIFIED_LALSUITE_URL = "https://github.com/neha2023sharma/lalsuite"
+SUPPORTED_MODES = [(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)]
 
 
 def _load_phenomxpy():
@@ -63,6 +65,14 @@ def _load_lalsimulation():
     import lalsimulation
 
     return lal, lalsimulation
+
+
+def _check_modes(modes):
+    unsupported = [(l, m) for l, m in modes if (l, abs(m)) not in SUPPORTED_MODES]
+    if unsupported:
+        raise ValueError(
+            f"Modes {unsupported} are not in IMRPhenomTHM. Supported modes: {SUPPORTED_MODES}."
+        )
 
 
 class PhenomxpyBackend:
@@ -124,7 +134,20 @@ class PhenomxpyBackend:
         MasstoSecond = _load_phenomxpy().utils.MasstoSecond
         start = MasstoSecond(model.pWF.tmin, model.pWF.total_mass)
         end = MasstoSecond(model.pWF.tEnd, model.pWF.total_mass)
-        h[(times <= start) | (times > end)] = 0
+        h[..., (times <= start) | (times > end)] = 0
+        return h
+
+    @staticmethod
+    def _evaluate(compute, times):
+        """
+        compute(times) for times in any order. phenomxpy needs increasing times for the higher modes, and does not check it.
+        """
+        if np.all(times[1:] >= times[:-1]):
+            return compute(times)
+        order = np.argsort(times)
+        h_sorted = compute(times[order])
+        h = np.empty_like(h_sorted)
+        h[..., order] = h_sorted
         return h
 
     def strain(self, parameters, times, fmin, fref, dT, modes=None):
@@ -152,12 +175,7 @@ class PhenomxpyBackend:
             Complex strain
         """
         if modes is not None:
-            supported = [(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)]
-            unsupported = [(l, m) for l, m in modes if (l, abs(m)) not in supported]
-            if unsupported:
-                raise ValueError(
-                    f"Modes {unsupported} are not in IMRPhenomTHM. Supported modes: {supported}."
-                )
+            _check_modes(modes)
             modes = [(l, sign * m) for l, m in modes for sign in (1, -1)]
         model = self._get_model(
             parameters,
@@ -167,8 +185,12 @@ class PhenomxpyBackend:
             inclination=parameters["theta_jn"],
             phi_ref=parameters["phase"],
         )
-        h_plus, h_cross, _ = model.compute_polarizations(times)
-        return self._truncate(h_plus - 1j * h_cross, model, times)
+
+        def compute(times):
+            h_plus, h_cross, _ = model.compute_polarizations(times)
+            return h_plus - 1j * h_cross
+
+        return self._truncate(self._evaluate(compute, times), model, times)
 
     def mode_22(self, parameters, times, fmin, fref, dT, truncate=True):
         """
@@ -182,6 +204,34 @@ class PhenomxpyBackend:
         h22, _ = model.compute_hlm(times)
         return self._truncate(h22, model, times) if truncate else h22
 
+    def lm_modes(self, parameters, times, fmin, fref, dT, modes, truncate=True):
+        """
+        Computes separate modes of IMRPhenomTHM (h_lm). The arguments are those of `mode_22`, and
+
+        modes : list of tuples
+            Modes (l, m). The modes (l, -m) are not added.
+
+        Returns
+        -------
+        hlm : 2D array
+            Modes in the given order, of shape (number of modes, number of times). For equal masses and spins the modes
+            with odd m are zero.
+        """
+        _check_modes(modes)
+        # The 22 mode is computed in any case. phenomxpy leaves out the modes that are zero, and raises an error if none is left.
+        model = self._get_model(parameters, fmin, fref, [(2, 2), *modes])
+
+        def compute(times):
+            computed, _ = model.compute_hlms(times)
+            hlm = np.zeros((len(modes), len(times)), dtype=complex)
+            for i, (l, m) in enumerate(modes):
+                if f"{l}{m}" in computed:
+                    hlm[i] = computed[f"{l}{m}"]
+            return hlm
+
+        hlm = self._evaluate(compute, times)
+        return self._truncate(hlm, model, times) if truncate else hlm
+
 
 class LALSimulationBackend:
     """
@@ -194,6 +244,8 @@ class LALSimulationBackend:
         "SimIMRPhenomTHM_neha_truncate",
         "SimIMRPhenomT_neha_just_modes_truncate",
         "SimIMRPhenomT_neha_just_modes",
+        "SimIMRPhenomTHM_Modes_neha_truncate",
+        "SimIMRPhenomTHM_Modes_neha",
     )
 
     def __init__(self):
@@ -212,7 +264,7 @@ class LALSimulationBackend:
 
     def _get_lalparams(self, modes):
         """
-        LAL dictionary that activates the given modes (l, m) and (l, -m).
+        LAL dictionary that activates the given modes (l, m).
         """
         key = tuple(tuple(mode) for mode in modes)
         if key not in self._lalparams:
@@ -221,7 +273,6 @@ class LALSimulationBackend:
             mode_array = ls.SimInspiralCreateModeArray()
             for l, m in modes:
                 ls.SimInspiralModeArrayActivateMode(mode_array, l, m)
-                ls.SimInspiralModeArrayActivateMode(mode_array, l, -m)
             ls.SimInspiralWaveformParamsInsertModeArray(lalparams, mode_array)
             self._lalparams[key] = lalparams
         return self._lalparams[key]
@@ -248,7 +299,7 @@ class LALSimulationBackend:
             generate, lalparams = ls.SimIMRPhenomT_neha_truncate, None
         else:
             generate = ls.SimIMRPhenomTHM_neha_truncate
-            lalparams = self._get_lalparams(modes)
+            lalparams = self._get_lalparams([(l, sign * m) for l, m in modes for sign in (1, -1)])
         h = generate(
             m1_SI,
             m2_SI,
@@ -290,6 +341,38 @@ class LALSimulationBackend:
             None,
         )
         return h.mode.data.data
+
+    def lm_modes(self, parameters, times, fmin, fref, dT, modes, truncate=True):
+        """
+        See PhenomxpyBackend.lm_modes.
+        """
+        _check_modes(modes)
+        lal, ls = _load_lalsimulation()
+        m1_SI, m2_SI, times_lal_sequence = self._get_masses_and_times(parameters, times)
+        generate = (
+            ls.SimIMRPhenomTHM_Modes_neha_truncate
+            if truncate
+            else ls.SimIMRPhenomTHM_Modes_neha
+        )
+        h = generate(
+            m1_SI,
+            m2_SI,
+            parameters["chi_1"],
+            parameters["chi_2"],
+            parameters["luminosity_distance"] * 1e6 * lal.PC_SI,
+            dT,
+            fmin,
+            fref,
+            parameters["phase"],
+            times_lal_sequence,
+            self._get_lalparams(modes),
+        )
+        # A linked list with one mode per element
+        computed = {}
+        while h is not None:
+            computed[h.l, h.m] = h.mode.data.data.copy()
+            h = h.next
+        return np.array([computed[l, m] for l, m in modes])
 
 
 def get_waveform_backend(name):

@@ -19,6 +19,7 @@ MODULES = (
     "Exact_geocent_time",
     "Relative_22_H1_frame",
     "Relative_22_geocent_time",
+    "Relative_HM",
 )
 ALL_MODES = [(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)]
 INJECTION = dict(
@@ -72,11 +73,13 @@ def load_classes(directory=CLASS_DIRECTORY):
     """
     Import the likelihood modules of a checkout, so that those of several checkouts can be used in one process.
     """
-    for name in MODULES + ("base", "exact", "relative_binning", "Waveform_backends"):
+    for name in MODULES + ("base", "exact", "relative_binning", "Spline_summary_data", "Waveform_backends"):
         sys.modules.pop(name, None)
     sys.path.insert(0, directory)
     try:
-        return {name: importlib.import_module(name) for name in MODULES}
+        # Older checkouts do not have Relative_HM.py
+        names = [name for name in MODULES if os.path.exists(os.path.join(directory, name + ".py"))]
+        return {name: importlib.import_module(name) for name in names}
     finally:
         sys.path.remove(directory)
 
