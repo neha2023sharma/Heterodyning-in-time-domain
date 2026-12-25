@@ -1,2 +1,3 @@
 from .base import TimeDomainGravitationalWaveTransient
 from .relative import RelativeBinningTimeDomainGravitationalWaveTransient
+from .shifted import ShiftedWaveformTimeDomainGravitationalWaveTransient

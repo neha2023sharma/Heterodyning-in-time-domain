@@ -112,6 +112,36 @@ echo "setuptools<80" > constraints.txt
 CFLAGS="-DPyInt_FromLong=PyLong_FromLong -DPyInt_AsLong=PyLong_AsLong -DPyInt_Check=PyLong_Check" GSL_CONFIG=$CONDA_PREFIX/bin/gsl-config PIP_CONSTRAINT=constraints.txt pip install pyseobnr
 ```
 
+## Two exact likelihoods
+
+| Class | Waveform |
+|---|---|
+| `TimeDomainGravitationalWaveTransient` | evaluated at the times of the data in each interferometer. Relative binning uses the same functions, at the edges of the bins. |
+| `ShiftedWaveformTimeDomainGravitationalWaveTransient` | generated once by the package on its own time grid, then projected and moved to each interferometer |
+
+The second one does not evaluate waveforms at given times, so it is an independent test of the first one and of relative binning. The data, noise covariance matrices and inner products are the same.
+
+```python
+likelihood = ShiftedWaveformTimeDomainGravitationalWaveTransient(
+    interferometers, waveform_generator, placement="fd_shift"
+)
+inject_time_domain_signal(interferometers, parameters, waveform_generator, placement="fd_shift")
+```
+
+- `placement="fd_shift"` (default) moves the signal by whole samples, and by the rest with a Fourier phase shift.
+- `placement="nearest"` moves it to the closest sample. The error of up to half a sample changed ln L by 1 to 40 near its maximum at 4096 Hz, for SNRs from 12 to 40, so use it only for tests.
+
+Differences of ln L between the two exact likelihoods with `fd_shift`, for 8 signals with SNRs from 12 to 40 and 13 templates each, within 20 of the maximum:
+
+| Waveform | Largest difference | Reason |
+|---|---|---|
+| IMRPhenomT, THM, TP, TPHM | 0.005 | |
+| IMRPhenomTP, IMRPhenomTPHM with lalsimulation | 0.02 | |
+| SEOBNRv5PHM, NRSur7dq4, NRSur7dq4v2 | 0.03 | |
+| NRHybSur3dq8, NRHybSur2dq15 | 0.08 | phase at the reference frequency, up to 5e-4 rad |
+| TEOBResumS, SEOBNRv5HM | 0.2 | time of the peak, up to 1e-5 s, and rounding errors in the package |
+| TEOBResumSTidal | 1.4 | the signal ends abruptly at the merger, which 4096 Hz can not represent. With 2 s of data, the largest difference was 2.0 at 4096 Hz, 0.3 at 8192 Hz and 0.12 at 16384 Hz. |
+
 ## Note on the bins of relative binning
 
 The default bins depend on the waveform. The number of bins is for H1 and 4 s of data at 2048 Hz.

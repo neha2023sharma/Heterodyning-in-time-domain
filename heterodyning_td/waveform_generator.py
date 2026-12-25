@@ -2,6 +2,7 @@ from bilby.gw.conversion import convert_to_lal_binary_neutron_star_parameters
 from bilby.gw.waveform_generator import WaveformGenerator
 
 from . import source
+from .native_waveforms import get_native_polarizations
 
 
 class _NoFrequencyDomainPolarizations(dict):
@@ -87,6 +88,28 @@ class TimeDomainWaveformGenerator(WaveformGenerator):
         dict: The plus and cross polarizations
         """
         return self.time_domain_source_model(times, **self._format_parameters(parameters))
+
+    def native_strain(self, parameters, sampling_frequency):
+        """
+        Polarizations on the uniform time grid of the waveform package
+
+        Parameters
+        ==========
+        parameters: dict
+            Parameters of the signal
+        sampling_frequency: float
+            Sampling frequency in Hz
+
+        Returns
+        =======
+        dict: The plus and cross polarizations and the epoch, see
+            :code:`heterodyning_td.native_waveforms.get_native_polarizations`
+        """
+        # The time step only matters for functions that evaluate the waveform at given times
+        arguments = {key: value for key, value in self.waveform_arguments.items() if key != "delta_time"}
+        if self.time_domain_source_model is source.phenomtp_binary_black_hole:
+            arguments.setdefault("waveform_approximant", "IMRPhenomTPHM")
+        return get_native_polarizations(self.get_source_parameters(parameters), 1 / sampling_frequency, **arguments)
 
     def modes_at_times(self, times, parameters, truncate=True):
         """

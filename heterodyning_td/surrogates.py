@@ -35,8 +35,8 @@ SOLAR_MASS_IN_SECONDS = gravitational_constant * solar_mass / speed_of_light ** 
 MEGAPARSEC_IN_SECONDS = 1e6 * parsec / speed_of_light
 
 
-def _load_surrogate(name):
-    """Surrogate of gwsurrogate in geometric units"""
+def _load_surrogate_evaluator(name):
+    """Surrogate of gwsurrogate"""
     try:
         import gwsurrogate
     except ImportError as error:
@@ -48,7 +48,12 @@ def _load_surrogate(name):
             f"python -c \"import gwsurrogate; gwsurrogate.catalog.pull('{name}')\""
         )
     with contextlib.redirect_stdout(io.StringIO()):
-        return gwsurrogate.LoadSurrogate(path)._sur_dimless
+        return gwsurrogate.LoadSurrogate(path)
+
+
+def _load_surrogate(name):
+    """Surrogate of gwsurrogate in geometric units"""
+    return _load_surrogate_evaluator(name)._sur_dimless
 
 
 class AlignedSpinSurrogate:
