@@ -1,18 +1,13 @@
 """
-Waveform generators for the likelihood classes. Both evaluate IMRPhenomT, IMRPhenomTHM, IMRPhenomTP and
-IMRPhenomTPHM on arbitrary times.
+Waveform backends of the source models
 
-"phenomxpy" (default)
-    https://gitlab.com/imrphenom-dev/phenomxpy, installed with `pip install phenomxpy`.
-"lalsimulation"
-    The ModelTimes functions of the modified lalsuite, which a standard lalsuite does not have.
+The IMRPhenomT family has two backends:
 
-The (2, 2) modes of the two agree to about 1e-5. However, lalsimulation finds the time of the reference frequency only
-to a relative accuracy of 1e-4, so its phase jumps by up to about 0.01 rad for some parameters. Use the same backend
-for the data (injection), the fiducial waveform and the templates of one analysis.
+- phenomxpy (default), https://gitlab.com/imrphenom-dev/phenomxpy
+- lalsimulation, with the ModelTimes functions of a modified lalsuite
 
-For precessing spins use phenomxpy. The precession angles of lalsimulation change by finite amounts when the parameters
-change by rounding errors, in the standard functions too. This changes ln L by up to about 10 at an SNR of 30.
+The same backend should be used for the injection, the fiducial waveform and the
+templates. See docs/usage.md for the differences between them.
 """
 import os
 import sys
@@ -20,7 +15,8 @@ import sys
 import numpy as np
 from bilby.core.utils import logger
 
-from .surrogates import SURROGATE_MODES, SurrogateBackend
+from .eob import EOB_BACKENDS
+from .surrogates import PRECESSING_SURROGATE_MODES, SURROGATE_MODES, PrecessingSurrogateBackend, SurrogateBackend
 
 MODIFIED_LALSUITE_URL = "https://github.com/neha2023sharma/lalsuite"
 SUPPORTED_MODES = [(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)]
@@ -28,10 +24,9 @@ SUPPORTED_MODES = [(2, 2), (2, 1), (3, 3), (4, 4), (5, 5)]
 
 def load_phenomxpy():
     """
-    Import phenomxpy so that it uses one thread, unless the environment variable NUMBA_USE_PARALLEL is set.
+    Import phenomxpy with one thread, unless the environment variable NUMBA_USE_PARALLEL is set
 
-    With more threads a call on a few hundred bin edges is slower, by up to a factor of 10 or more, and the processes
-    of a sampler can fail if they are forked after threads were used.
+    Several threads are slower for short time arrays, and can fail in forked processes.
     """
     if "phenomxpy" in sys.modules:
         import phenomxpy
@@ -51,8 +46,7 @@ def load_phenomxpy():
 
         return phenomxpy
 
-    # numba loads compiled functions from its cache even if they were compiled for several threads. A separate folder
-    # makes sure that they were not.
+    # A separate numba cache, since the usual one can have functions compiled for several threads
     import numba
 
     cache_directory = numba.config.CACHE_DIR
@@ -74,6 +68,9 @@ def _load_lalsimulation():
 
 
 def _check_modes(modes):
+    """
+    Raise an error for modes that are not in IMRPhenomTHM
+    """
     unsupported = [(ell, m) for ell, m in modes if (ell, abs(m)) not in SUPPORTED_MODES]
     if unsupported:
         raise ValueError(
@@ -83,13 +80,13 @@ def _check_modes(modes):
 
 class PhenomxpyBackend:
     """
-    IMRPhenomT, IMRPhenomTHM, IMRPhenomTP and IMRPhenomTPHM from phenomxpy. It requires
-    reference_frequency >= minimum_frequency.
+    IMRPhenomT, IMRPhenomTHM, IMRPhenomTP and IMRPhenomTPHM from phenomxpy
+
+    It requires reference_frequency >= minimum_frequency.
     """
 
     name = "phenomxpy"
-    # Solver of the spin equations. It is about 5 times faster than the default of phenomxpy, and changes the
-    # strain by about 1e-6.
+    # Solver of the spin equations, which is faster than the default of phenomxpy
     precession_arguments = dict(ode_solver="LSODA", rtol_prec=1e-9, atol_prec=1e-9)
 
     def __init__(self):
@@ -109,8 +106,7 @@ class PhenomxpyBackend:
 
     def _get_model(self, parameters, minimum_frequency, reference_frequency, modes=None, **kwargs):
         """
-        Model for the given parameters. The last one is kept, since each detector evaluates
-        the same model at other times.
+        Model for the given parameters. The last one is kept for the other interferometers.
         """
         m1, m2 = parameters["mass_1"], parameters["mass_2"]
         chi_1, chi_2 = parameters["chi_1"], parameters["chi_2"]
@@ -138,8 +134,7 @@ class PhenomxpyBackend:
 
     def _truncate(self, h, model, times):
         """
-        Set h to zero before the 22 mode reaches minimum_frequency and after the end of the ringdown,
-        as the Truncated functions of lalsimulation do.
+        Set h to zero before the (2, 2) mode reaches the minimum frequency and after the ringdown
         """
         MasstoSecond = load_phenomxpy().utils.MasstoSecond
         start = MasstoSecond(model.pWF.tmin, model.pWF.total_mass)
@@ -150,8 +145,7 @@ class PhenomxpyBackend:
     @staticmethod
     def _evaluate(compute, times):
         """
-        compute(times) for times in any order. phenomxpy needs increasing times for the higher modes,
-        and does not check it.
+        Evaluate a function at times in any order, since phenomxpy needs increasing times
         """
         if np.all(times[1:] >= times[:-1]):
             return compute(times)
@@ -163,28 +157,27 @@ class PhenomxpyBackend:
 
     def strain(self, parameters, times, minimum_frequency, reference_frequency, delta_time, modes=None):
         """
-        Computes h_plus - i h_cross. It is zero before the 22 mode reaches minimum_frequency and after
-        the end of the ringdown.
+        Compute h_plus - i h_cross
 
         Parameters
         ==========
-        parameters : dict
-            A dictionary containing the parameters of binary system.
-        times : 1D array
-            Times in seconds, with the peak of the 22 mode at 0.
-        minimum_frequency : float
-            Frequency of the 22 mode at which the waveform starts.
-        reference_frequency : float
-            Reference frequency.
-        delta_time : float
-            Time step from which lalsimulation computes the end of the waveform. Not used by phenomxpy.
-        modes : list of tuples, optional (default=None)
-            Modes (l, m) of IMRPhenomTHM. The modes (l, -m) are always included. If None, IMRPhenomT is used.
+        parameters: dict
+            Parameters of the binary
+        times: array_like
+            Times in seconds, relative to the peak of the (2, 2) mode
+        minimum_frequency: float
+            Frequency of the (2, 2) mode in Hz at which the waveform starts
+        reference_frequency: float
+            Reference frequency in Hz
+        delta_time: float
+            Time step in seconds, only used by lalsimulation
+        modes: list, optional
+            Modes (l, m). The modes (l, -m) are always included. If not given, IMRPhenomT
+            is used.
 
         Returns
-        ==========
-        h : 1D array
-            Complex strain
+        =======
+        array_like: The complex strain
         """
         if modes is not None:
             _check_modes(modes)
@@ -206,11 +199,18 @@ class PhenomxpyBackend:
 
     def mode_22(self, parameters, times, minimum_frequency, reference_frequency, delta_time, truncate=True):
         """
-        Computes the 22 mode of IMRPhenomT (h22). The arguments are those of `strain`, and
+        Compute the (2, 2) mode of IMRPhenomT
 
-        truncate : bool, optional (default=True)
-            If True, h22 is zero before it reaches minimum_frequency and after the end of the ringdown.
-            The fiducial waveform is not truncated, since the ratio to it is needed at all times.
+        Parameters
+        ==========
+        truncate: bool, optional
+            Whether the mode is zero before the minimum frequency and after the ringdown
+
+        See :code:`strain` for the other parameters.
+
+        Returns
+        =======
+        array_like: The (2, 2) mode
         """
         model = self._get_model(parameters, minimum_frequency, reference_frequency)
         h22, _ = model.compute_hlm(times)
@@ -218,20 +218,21 @@ class PhenomxpyBackend:
 
     def lm_modes(self, parameters, times, minimum_frequency, reference_frequency, delta_time, modes, truncate=True):
         """
-        Computes separate modes of IMRPhenomTHM (h_lm). The arguments are those of `mode_22`, and
+        Compute separate modes of IMRPhenomTHM
 
-        modes : list of tuples
+        Parameters
+        ==========
+        modes: list
             Modes (l, m). The modes (l, -m) are not added.
 
+        See :code:`mode_22` for the other parameters.
+
         Returns
-        ==========
-        hlm : 2D array
-            Modes in the given order, of shape (number of modes, number of times). For equal masses
-            and spins the modes with odd m are zero.
+        =======
+        array_like: The modes, of shape (number of modes, number of times)
         """
         _check_modes(modes)
-        # The 22 mode is computed in any case. phenomxpy leaves out the modes that are zero, and raises
-        # an error if none is left.
+        # phenomxpy raises an error if all the modes are zero, so the (2, 2) mode is always included
         model = self._get_model(parameters, minimum_frequency, reference_frequency, [(2, 2), *modes])
 
         def compute(times):
@@ -247,25 +248,22 @@ class PhenomxpyBackend:
 
     def precessing_modes(self, parameters, times, minimum_frequency, reference_frequency, delta_time, modes):
         """
-        Computes the co-precessing modes (h_lm) of IMRPhenomTPHM, and the factors that rotate them to
-        the frame of the observer.
+        Compute the co-precessing modes, and the factors that rotate them to the frame of the observer
 
         Parameters
         ==========
-        parameters : dict
-            As for `strain`, with the inclination "iota" and the spin vectors "spin_1" and "spin_2"
-            instead of theta_jn, chi_1 and chi_2.
-        modes : list of tuples
-            Co-precessing modes (l, m) with positive m.
+        parameters: dict
+            Parameters of the binary, with the inclination "iota" and the spin vectors
+            "spin_1" and "spin_2"
+        modes: list
+            Co-precessing modes (l, m) with positive m
 
-        The other arguments are those of `strain`.
+        See :code:`strain` for the other parameters.
 
         Returns
-        ==========
-        hlm, Z_lm, Z_lminusm : 2D arrays
-            Of shape (number of modes, number of times), such that
-            h_plus - i h_cross = sum_lm Z_lm h_lm + Z_l-m (-1)^l conj(h_lm).
-            They are zero where the waveform is truncated.
+        =======
+        array_like: The rows h_lm, Z_lm and Z_l-m, of shape (3, number of modes, number of times), with
+            h_plus - i h_cross = sum_lm Z_lm h_lm + Z_l-m (-1)^l conj(h_lm)
         """
         _check_modes(modes)
         phenomxpy = load_phenomxpy()
@@ -276,7 +274,7 @@ class PhenomxpyBackend:
         if m2 > m1:
             # As lalsimulation does
             spin_1, spin_2 = spin_2, spin_1
-        # The 22 mode is needed in any case, see lm_modes
+        # The (2, 2) mode is always included, see lm_modes
         included = [(2, 2)] + [mode for mode in modes if mode != (2, 2)]
         model = phenomxpy.IMRPhenomTPHM(
             mode_array=[[ell, sign * m] for ell, m in included for sign in (1, -1)],
@@ -316,7 +314,7 @@ class PhenomxpyBackend:
 
 class LALSimulationBackend:
     """
-    IMRPhenomT, IMRPhenomTHM, IMRPhenomTP and IMRPhenomTPHM from the modified lalsuite.
+    IMRPhenomT, IMRPhenomTHM, IMRPhenomTP and IMRPhenomTPHM from the modified lalsuite
     """
 
     name = "lalsimulation"
@@ -346,7 +344,7 @@ class LALSimulationBackend:
 
     def _get_lalparams(self, modes):
         """
-        LAL dictionary that activates the given modes (l, m).
+        LAL dictionary that activates the given modes (l, m)
         """
         key = tuple(tuple(mode) for mode in modes)
         if key not in self._lalparams:
@@ -361,7 +359,7 @@ class LALSimulationBackend:
 
     def _get_masses_and_times(self, parameters, times):
         """
-        Component masses in kg and the times in units of the total mass.
+        Component masses in kg, and the times in units of the total mass
         """
         lal = _load_lalsimulation()[0]
         m1, m2 = parameters["mass_1"], parameters["mass_2"]
@@ -371,7 +369,7 @@ class LALSimulationBackend:
 
     def strain(self, parameters, times, minimum_frequency, reference_frequency, delta_time, modes=None):
         """
-        See PhenomxpyBackend.strain.
+        See :code:`PhenomxpyBackend.strain`
         """
         lal, ls = _load_lalsimulation()
         m1_SI, m2_SI, times_lal_sequence = self._get_masses_and_times(parameters, times)
@@ -398,7 +396,7 @@ class LALSimulationBackend:
 
     def mode_22(self, parameters, times, minimum_frequency, reference_frequency, delta_time, truncate=True):
         """
-        See PhenomxpyBackend.mode_22.
+        See :code:`PhenomxpyBackend.mode_22`
         """
         lal, ls = _load_lalsimulation()
         m1_SI, m2_SI, times_lal_sequence = self._get_masses_and_times(parameters, times)
@@ -424,7 +422,7 @@ class LALSimulationBackend:
 
     def lm_modes(self, parameters, times, minimum_frequency, reference_frequency, delta_time, modes, truncate=True):
         """
-        See PhenomxpyBackend.lm_modes.
+        See :code:`PhenomxpyBackend.lm_modes`
         """
         _check_modes(modes)
         lal, ls = _load_lalsimulation()
@@ -453,7 +451,7 @@ class LALSimulationBackend:
     @staticmethod
     def _get_modes_from_linked_list(h):
         """
-        Dictionary of the modes (l, m) in a LAL linked list, which has one mode per element.
+        Dictionary of the modes (l, m) in a LAL linked list
         """
         modes = {}
         while h is not None:
@@ -463,7 +461,9 @@ class LALSimulationBackend:
 
     def precessing_modes(self, parameters, times, minimum_frequency, reference_frequency, delta_time, modes):
         """
-        See PhenomxpyBackend.precessing_modes. The precession angles are computed with the time step delta_time.
+        See :code:`PhenomxpyBackend.precessing_modes`
+
+        The precession angles are computed with the time step delta_time.
         """
         _check_modes(modes)
         lal, ls = _load_lalsimulation()
@@ -492,18 +492,26 @@ class LALSimulationBackend:
 
 def get_waveform_backend(name=None, approximant="IMRPhenomTHM"):
     """
-    Waveform backend of an approximant
+    Get the waveform backend of an approximant
 
     Parameters
     ==========
     name: str, optional
-        "phenomxpy" or "lalsimulation" for the IMRPhenomT family, "gwsurrogate" for the surrogates. By default
-        the approximant determines it, with phenomxpy for the IMRPhenomT family.
+        "phenomxpy" (default) or "lalsimulation" for the IMRPhenomT family. The other
+        approximants have one backend.
     approximant: str, optional
         The waveform approximant
+
+    Returns
+    =======
+    The backend object
     """
     if approximant in SURROGATE_MODES:
         backends = {SurrogateBackend.name: lambda: SurrogateBackend(approximant)}
+    elif approximant in PRECESSING_SURROGATE_MODES:
+        backends = {PrecessingSurrogateBackend.name: lambda: PrecessingSurrogateBackend(approximant)}
+    elif approximant in EOB_BACKENDS:
+        backends = {EOB_BACKENDS[approximant].name: lambda: EOB_BACKENDS[approximant](approximant)}
     else:
         backends = {backend.name: backend for backend in (PhenomxpyBackend, LALSimulationBackend)}
     if name is None:

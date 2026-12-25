@@ -50,7 +50,7 @@ likelihood.log_likelihood_ratio(parameters)
 
 The scripts in `examples` run the full parameter estimation.
 
-## Things to know
+## Usage notes
 
 - **Injections:** use `inject_time_domain_signal`. The injection methods of bilby work in the frequency domain, remove the signal below `minimum_frequency` of the interferometer and wrap it around the ends of the data. They raise an error with `TimeDomainWaveformGenerator`.
 - **Two minimum frequencies:** `minimum_frequency` of the interferometer sets the lower edge of the analysis band, 20 Hz by default. In the noise covariance matrix, the power spectral density outside the band is replaced by 100 times its maximum there, as in bilby PR #1161, so noise outside the band is ignored. The factor is the argument `fill_multiplier` of `ToeplitzNoiseCovariance.from_interferometer`. `minimum_frequency` in the waveform arguments is where the waveform starts. The signal should reach it before the start of the data, and a warning is given if it does not.
@@ -68,6 +68,50 @@ In the co-precessing frame the modes h_lm are similar to those for aligned spins
 
 Use phenomxpy for precessing spins. The precession angles of lalsimulation, also in its standard functions, change by finite amounts when the parameters change by rounding errors, and depend on `delta_time`. This changes ln L by up to several units.
 
+## NR surrogates
+
+The `waveform_approximant` is the name of the surrogate.
+
+| Surrogate | Spins | Data file |
+|---|---|---|
+| NRHybSur3dq8 | aligned | 213 MB |
+| NRHybSur2dq15 | aligned, zero for the lighter object | 20 MB |
+| NRSur7dq4 | precessing | 17 MB |
+| NRSur7dq4v2 | precessing, with a better merger and ringdown and the l = 5 modes | 78 MB |
+
+They need `pip install gwsurrogate`, and the data file, which is downloaded once with
+
+```
+python -c "import gwsurrogate; gwsurrogate.catalog.pull('NRSur7dq4')"
+```
+
+NRSur7dq4 and NRSur7dq4v2 start 4300 total masses before the peak, which is 1.3 s for 60 solar masses and 2.1 s for 100 (in the detector frame). The data have to start after that for all the masses in the prior, and the `reference_frequency` has to be reached after that, otherwise there is an error that gives the allowed range.
+
+## Effective-one-body waveforms and tides
+
+The `waveform_approximant` is one of these names.
+
+| Waveform | Objects | Package |
+|---|---|---|
+| TEOBResumS | black holes, aligned spins | `teobresums` |
+| TEOBResumSTidal | neutron stars, aligned spins, `lambda_1` and `lambda_2` (or `lambda_tilde` and `delta_lambda_tilde`) | `teobresums` |
+| SEOBNRv5HM | black holes, aligned spins | `pyseobnr` |
+| SEOBNRv5PHM | black holes, precessing spins | `pyseobnr` |
+
+These packages compute the whole waveform for each call, so relative binning saves less time than for the other waveforms. The time of a waveform on one core was about 13 ms for TEOBResumS, 20 ms for TEOBResumSTidal (160 s long), 40 to 60 ms for SEOBNRv5HM and 70 to 90 ms for SEOBNRv5PHM. The gain is small for SEOBNRv5, and large for long signals of neutron stars.
+
+- **Time 0** is the peak of the (2, 2) mode. The signal of TEOBResumSTidal ends at the merger.
+- **SEOBNRv5** changes by up to 0.5% of its peak if a parameter changes by a rounding error. TEOBResumS has jumps of a few percent at some parameters.
+- **Neutron stars** need long data. The setup of the noise covariance matrix takes about 20 s per detector for 32 s of data at 4096 Hz, and grows with the square of the duration.
+
+Both packages need the GSL library. For example, with GSL from conda, on macOS with Python 3.13:
+
+```
+CFLAGS="-Wno-int-conversion -I$CONDA_PREFIX/include" LDFLAGS="-L$CONDA_PREFIX/lib -Wl,-rpath,$CONDA_PREFIX/lib" pip install teobresums
+echo "setuptools<80" > constraints.txt
+CFLAGS="-DPyInt_FromLong=PyLong_FromLong -DPyInt_AsLong=PyLong_AsLong -DPyInt_Check=PyLong_Check" GSL_CONFIG=$CONDA_PREFIX/bin/gsl-config PIP_CONSTRAINT=constraints.txt pip install pyseobnr
+```
+
 ## Note on the bins of relative binning
 
 The default bins depend on the waveform. The number of bins is for H1 and 4 s of data at 2048 Hz.
@@ -77,7 +121,8 @@ The default bins depend on the waveform. The number of bins is for H1 and 4 s of
 | IMRPhenomT, IMRPhenomTHM | (1.0, 0.5) | (4, 8, 100) | (0.02, 0.05) | about 85 |
 | IMRPhenomTP, IMRPhenomTPHM with phenomxpy | (0.6, 0.6) | (1, 5, 100) | (0.03, 0.1) | about 167 |
 | IMRPhenomTP, IMRPhenomTPHM with lalsimulation | (0.5, 0.1) | (1, 5, 100) | (0.03, 0.1) | about 195 |
-| NRHybSur3dq8, NRHybSur2dq15 | (0.6, 0.6) | (1, 5, 100) | (0.03, 0.1) | about 167 |
+| NRHybSur3dq8, NRHybSur2dq15, TEOBResumS, TEOBResumSTidal, SEOBNRv5HM | (0.6, 0.6) | (1, 5, 100) | (0.03, 0.1) | about 167 |
+| NRSur7dq4, NRSur7dq4v2, SEOBNRv5PHM | (0.2, 0.2) | (1, 5, 100) | (0.03, 0.1) | about 200, for 1.5 to 2 s of data |
 
 The first setting is from Aditya Vijaykumar's code for higher modes. To use other bins, pass `epsilon`, `spacing` and `spacing_times` to the likelihood.
 
@@ -85,13 +130,15 @@ These are the largest errors of ln L for IMRPhenom waveforms, for at least 31 si
 
 | Bins | T | THM | TP, phenomxpy | TPHM, phenomxpy | TP, lalsimulation | TPHM, lalsimulation |
 |---|---|---|---|---|---|---|
-| 85 | **0.008** | **0.02** | 0.11 | 0.11 | 1.0 | 1.0 |
+| 85 | **0.008** | **0.07** | 0.11 | 0.11 | 1.0 | 1.0 |
 | 167 | 0.001 | 0.004 | **0.005** | **0.006** | 0.15 | 0.15 |
 | 195 | 0.001 | 0.001 | 0.004 | 0.004 | **0.005** | **0.005** |
 
 - **Precessing spins** need bins that are one sample wide just after the peak. With lalsimulation these waveforms are not smooth, and the likelihood gives a warning if its bins are wider than the default.
 - **Higher modes** make the number of bins matter for the speed, since a matrix with all the modes and bins is multiplied in each call. For IMRPhenomTHM, three detectors and 2 s of data at 4096 Hz, a call takes about 0.7 ms with the default (84 bins there) and 2.4 to 3 ms with the setting for 167 bins (236 bins there).
 - **The surrogates** were tested with 12 signals and 15 templates each. The largest errors with 167 bins are 0.08 for NRHybSur3dq8 and 0.03 for NRHybSur2dq15, and with 85 bins 2.3 and 0.06.
+- **NRSur7dq4** has modes that oscillate at the orbital frequency, so it needs several bins per orbit in the inspiral. With the default, the largest errors for 12 signals and 15 templates each are 0.06 for both. With the setting for 167 bins, they were up to 0.4.
+- **The effective-one-body waveforms** were tested with 12 signals and 15 templates each, and TEOBResumSTidal with 8 signals of neutron stars and 13 templates each. The largest errors with the default are 0.001 for TEOBResumS and TEOBResumSTidal, 0.003 for SEOBNRv5HM and 0.014 for SEOBNRv5PHM. SEOBNRv5PHM had errors up to 0.5 with the setting for 167 bins.
 - **The number of bins depends on the sampling frequency**, since `spacing` is a number of samples.
 - **Signals that start inside the data** are not included here. Relative binning is not accurate for them with any bins, and the likelihood gives a warning.
 

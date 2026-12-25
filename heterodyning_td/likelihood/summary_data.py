@@ -1,24 +1,20 @@
 """
-Spline summary data for relative binning in time domain.
+Spline summary data for relative binning in the time domain
 
 The ratio r(t) = h(t) / h_0(t) of the target to the fiducial waveform is
-interpolated between the bin edges t_j with a spline,
+interpolated between the bin edges t_j,
 
     r(t) = sum_j r(t_j) S_j(t),
 
 where S_j is the spline that is one at t_j and zero at the other bin edges. The
-inner products then only need r at the bin edges,
+inner products only need r at the bin edges,
 
     (d, h)  = d^T C^-1 h   = sum_j A_j r_j,          A_j    = sum_t (C^-1 d)(t) h_0(t) S_j(t)
     (h, h)  = h^T C^-1 h   = sum_ij r_i B_ij r_j,    B_ij   = (S_i h_0)^T C^-1 (S_j h_0)
     (h*, h) = h^dag C^-1 h = sum_ij r_i^* Bc_ij r_j, Bc_ij  = (S_i h_0)^dag C^-1 (S_j h_0)
 
-With higher modes, r_lm(t) = h_lm(t) / h_lm,0(t) is interpolated separately for each
-mode, see compute_spline_summary_data_modes.
-
-This is the time-domain version of the spline weights used for frequency-domain
-relative binning in cogwheel (Roulet et al. (2022), Phys. Rev. D 106, 123015) and
-in https://github.com/bilby-dev/bilby/pull/1191 and
+Spline weights in the frequency domain are used in cogwheel (Roulet et al. (2022), Phys. Rev. D
+106, 123015), https://github.com/bilby-dev/bilby/pull/1191 and
 https://github.com/bilby-dev/bilby/pull/1196.
 """
 import numpy as np
@@ -28,11 +24,9 @@ from scipy.interpolate import BSpline, make_interp_spline
 
 def set_amplitude_floor(h22_fiducial, floor=1e-8):
     """
-    Return the fiducial mode with its amplitude held at `floor` times the peak
-    amplitude wherever it is smaller, with the phase unchanged.
+    Limit the amplitude of a fiducial mode from below, with its phase unchanged
 
-    The amplitude decays exponentially in the ringdown and underflows to zero for
-    light binaries, which makes the ratio to it undefined (0 / 0).
+    This keeps the ratio to it finite in the ringdown.
     """
     amplitude = np.abs(h22_fiducial)
     minimum = floor * np.max(amplitude)
@@ -78,29 +72,27 @@ def compute_spline_summary_data(
     chunk_size=32,
 ):
     """
-    Compute the summary data of one detector.
+    Compute the summary data of one interferometer
 
     Parameters
     ==========
-    h22_fiducial : 1D array
-        Fiducial 22 mode on the full time array. It must be nonzero at the bin edges.
-    weighted_data : 1D array
-        C^-1 d on the full time array.
-    inverse_product : callable
-        Function that returns C^-1 M for a matrix M with one column per vector.
-    bin_edge_index : 1D array
-        Indices of the bin edges. The first and last must be the first and last
-        points of the time array.
-    spline_degree : int, optional (default=3)
-        Degree of the spline, from 1 to 5. Degree 1 is linear interpolation.
-    chunk_size : int, optional (default=32)
-        Number of columns that C^-1 is applied to at a time, which limits the memory.
+    h22_fiducial: array_like
+        Fiducial (2, 2) mode at the times of the data. It must be nonzero at the bin edges.
+    weighted_data: array_like
+        C^-1 d at the times of the data
+    inverse_product: func
+        Function that returns C^-1 M for a matrix M with one column per vector
+    bin_edge_index: array_like
+        Indices of the bin edges, including the first and last sample
+    spline_degree: int, optional
+        Degree of the spline, from 1 (linear) to 5
+    chunk_size: int, optional
+        Number of columns that C^-1 is applied to at a time, which limits the memory
 
     Returns
     =======
-    A : 1D array
-    B, B_conj : 2D arrays
-        Weights defined at the top of this file, for the ratio at the bin edges.
+    A, B, B_conj: array_like
+        The weights A_j, B_ij and Bc_ij defined at the top of this file
     """
     basis, coefficients = get_spline_basis(
         bin_edge_index, len(h22_fiducial), spline_degree
@@ -134,32 +126,28 @@ def compute_spline_summary_data_modes(
     chunk_size=64,
 ):
     """
-    Compute the summary data of one detector for a signal with several modes,
+    Compute the summary data of one interferometer for a signal with several modes
 
-        s(t) = Re sum_lm z_lm(t) h_lm,0(t),
+    The signal is s(t) = Re sum_lm z_lm(t) h_lm,0(t), where z_lm is the ratio of a mode to
+    the fiducial mode, times its factor in the detector response. With the vector
+    w = (Re z_lm(t_j), Im z_lm(t_j)) of all modes and bin edges,
 
-    where z_lm(t) is the ratio of mode lm to the fiducial mode times a constant that
-    depends on the inclination, phase and antenna pattern. With
-    w = (Re z_lm(t_j), Im z_lm(t_j)) for all modes and bin edges,
-
-        (d, s) = d^T C^-1 s = D @ w
-        (s, s) = s^T C^-1 s = w @ S @ w
-
-    S has a block for each pair of modes, and is real and symmetric.
+        (d, s) = D @ w,    (s, s) = w @ S @ w.
 
     Parameters
     ==========
-    hlm_fiducial : 2D array
-        Fiducial modes on the full time array, of shape (number of modes, number of times).
-        They must be nonzero at the bin edges.
-    weighted_data, inverse_product, bin_edge_index, spline_degree, chunk_size :
-        See compute_spline_summary_data.
+    hlm_fiducial: array_like
+        Fiducial modes, of shape (number of modes, number of times). They must be
+        nonzero at the bin edges.
+
+    See :code:`compute_spline_summary_data` for the other parameters.
 
     Returns
     =======
-    D : 1D array
-        Of length 2 * number of modes * number of bin edges.
-    S : 2D array
+    D: array_like
+        Vector of length 2 * number of modes * number of bin edges
+    S: array_like
+        Real symmetric matrix with this number of rows
     """
     basis, coefficients = get_spline_basis(
         bin_edge_index, hlm_fiducial.shape[1], spline_degree

@@ -37,17 +37,15 @@ def fill_power_spectral_density_outside_band(
     Replace a power spectral density outside the frequency band by large constant values
 
     The values below (above) the band are a multiple of the maximum of the power
-    spectral density below (above) the band. If it is not defined there, the maximum
-    over all frequencies is used. The analysis then ignores the data outside the band,
-    even if the noise is much larger there than in the band.
+    spectral density below (above) the band, or over all frequencies if it is not
+    defined there.
 
     Parameters
     ==========
     frequency_array: array_like
         Frequencies in Hz
     power_spectral_density_array: array_like
-        Power spectral density at these frequencies. It is defined where it is
-        finite and positive.
+        Power spectral density at these frequencies
     minimum_frequency, maximum_frequency: float
         Edges of the band in Hz
     fill_multiplier: float, optional

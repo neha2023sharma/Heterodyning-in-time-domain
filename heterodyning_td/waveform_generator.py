@@ -1,3 +1,4 @@
+from bilby.gw.conversion import convert_to_lal_binary_neutron_star_parameters
 from bilby.gw.waveform_generator import WaveformGenerator
 
 from . import source
@@ -17,19 +18,14 @@ class _NoFrequencyDomainPolarizations(dict):
 
 class TimeDomainWaveformGenerator(WaveformGenerator):
     """
-    Waveform generator that evaluates time-domain source models at any times
-
-    The signal arrives at a different time in each interferometer, so the likelihoods
-    evaluate the waveform at the times of the data relative to the peak in each of them.
+    Waveform generator that evaluates time-domain source models at given times
 
     Parameters
     ==========
     time_domain_source_model: func, optional
         Function that returns the polarizations, with the times relative to the
-        peak as its first argument. The default depends on the waveform_approximant in
-        the waveform_arguments: :code:`heterodyning_td.source.phenomtp_binary_black_hole`
-        for IMRPhenomTP and IMRPhenomTPHM, and otherwise
-        :code:`heterodyning_td.source.phenomt_binary_black_hole`.
+        peak as its first argument. The default depends on the waveform_approximant,
+        see :code:`heterodyning_td.source`.
     mode_source_model: func, optional
         Function that returns the separate modes, used for relative binning. The
         default is the function with the suffix :code:`_modes`.
@@ -43,15 +39,19 @@ class TimeDomainWaveformGenerator(WaveformGenerator):
         if kwargs.get("frequency_domain_source_model") is not None:
             raise ValueError("TimeDomainWaveformGenerator needs a time-domain source model.")
         approximant = (kwargs.get("waveform_arguments") or dict()).get("waveform_approximant")
-        precessing = approximant in source.PRECESSING_APPROXIMANTS
+        if approximant in source.PRECESSING_APPROXIMANTS:
+            defaults = source.phenomtp_binary_black_hole, source.phenomtp_binary_black_hole_modes
+        elif approximant in source.TIDAL_APPROXIMANTS:
+            defaults = source.tidal_binary_neutron_star, source.tidal_binary_neutron_star_modes
+            if kwargs.get("parameter_conversion") is None:
+                # This also converts lambda_tilde and delta_lambda_tilde
+                kwargs["parameter_conversion"] = convert_to_lal_binary_neutron_star_parameters
+        else:
+            defaults = source.phenomt_binary_black_hole, source.phenomt_binary_black_hole_modes
         if time_domain_source_model is None:
-            time_domain_source_model = (
-                source.phenomtp_binary_black_hole if precessing else source.phenomt_binary_black_hole
-            )
+            time_domain_source_model = defaults[0]
         if mode_source_model is None:
-            mode_source_model = (
-                source.phenomtp_binary_black_hole_modes if precessing else source.phenomt_binary_black_hole_modes
-            )
+            mode_source_model = defaults[1]
         self.mode_source_model = mode_source_model
         super().__init__(time_domain_source_model=time_domain_source_model, **kwargs)
 
@@ -113,9 +113,6 @@ class TimeDomainWaveformGenerator(WaveformGenerator):
         """
         Return an empty dictionary, since there are no frequency-domain polarizations
 
-        :code:`bilby` calls this method and passes the result on to
-        :code:`calculate_snrs` of the likelihood. The likelihoods in this package do
-        not use it, and evaluate the waveform at the times of each interferometer instead.
-        Injecting a signal with the methods of :code:`bilby` raises an error.
+        :code:`bilby` passes it to the likelihood, which does not use it.
         """
         return _NoFrequencyDomainPolarizations()

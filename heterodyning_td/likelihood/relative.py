@@ -10,8 +10,15 @@ from bilby.gw.conversion import (
 from scipy.optimize import differential_evolution
 
 from ..detector import get_antenna_response, get_times_from_peak
-from ..source import PRECESSING_APPROXIMANTS, get_mode_array, phenomt_binary_black_hole_modes
-from ..surrogates import SURROGATE_MODES
+from ..eob import EOB_MODES, PRECESSING_EOB_MODES, TIDAL_EOB_MODES
+from ..source import (
+    CO_PRECESSING_APPROXIMANTS,
+    PRECESSING_APPROXIMANTS,
+    SCALED_MODE_APPROXIMANTS,
+    get_mode_array,
+    phenomt_binary_black_hole_modes,
+)
+from ..surrogates import PRECESSING_SURROGATE_MODES, SURROGATE_MODES
 from ..utils import spin_weighted_spherical_harmonic
 from .base import TimeDomainGravitationalWaveTransient
 from .summary_data import compute_spline_summary_data_modes, set_amplitude_floor
@@ -19,12 +26,15 @@ from .summary_data import compute_spline_summary_data_modes, set_amplitude_floor
 # Default bins of each waveform, see the note on bins in docs/usage.md
 _WIDE_BINS = dict(epsilon=(1.0, 0.5), spacing=(4, 8, 100), spacing_times=(0.02, 0.05))
 _MEDIUM_BINS = dict(epsilon=(0.6, 0.6), spacing=(1, 5, 100), spacing_times=(0.03, 0.1))
+# The modes of NRSur7dq4 and SEOBNRv5PHM oscillate at the orbital frequency, which needs several bins per orbit
+_NARROW_INSPIRAL_BINS = dict(epsilon=(0.2, 0.2), spacing=(1, 5, 100), spacing_times=(0.03, 0.1))
 DEFAULT_BINS = {
     "IMRPhenomT": _WIDE_BINS,
     "IMRPhenomTHM": _WIDE_BINS,
     "IMRPhenomTP": _MEDIUM_BINS,
     "IMRPhenomTPHM": _MEDIUM_BINS,
-    **{approximant: _MEDIUM_BINS for approximant in SURROGATE_MODES},
+    **{approximant: _MEDIUM_BINS for approximant in (*SURROGATE_MODES, *EOB_MODES, *TIDAL_EOB_MODES)},
+    **{approximant: _NARROW_INSPIRAL_BINS for approximant in (*PRECESSING_SURROGATE_MODES, *PRECESSING_EOB_MODES)},
 }
 # The precessing waveforms of lalsimulation are not smooth and need narrower bins
 PRECESSING_LALSIMULATION_BINS = dict(epsilon=(0.5, 0.1), spacing=(1, 5, 100), spacing_times=(0.03, 0.1))
@@ -35,15 +45,11 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
     A time-domain gravitational-wave transient likelihood object which uses relative
     binning (heterodyning) to calculate a fast likelihood
 
-    The ratio of the waveform to a fiducial waveform is smooth. It is evaluated at the
-    edges of time bins and interpolated between them with splines, separately for each
-    mode as in https://arxiv.org/abs/2109.09872. The modes are those of the waveform
-    arguments :code:`waveform_approximant` and :code:`mode_array`, by default all the
-    modes of IMRPhenomTHM.
-
-    For precessing spins the ratios are those of the modes in the co-precessing frame,
-    times the factors that rotate them to the frame of the observer. The fiducial
-    waveform has aligned spins.
+    The ratio of each mode to that of a fiducial waveform is evaluated at the edges of
+    time bins and interpolated with splines, see https://arxiv.org/abs/2601.11239 and
+    https://arxiv.org/abs/2109.09872. For precessing spins the modes are those in the
+    co-precessing frame. For surrogates and effective-one-body waveforms, the modes with
+    the same m are summed and have one ratio.
 
     Parameters
     ==========
@@ -52,28 +58,24 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
     waveform_generator: heterodyning_td.waveform_generator.TimeDomainWaveformGenerator
         The waveform generator
     fiducial_parameters: dict, optional
-        Parameters of the fiducial waveform, in the basis that is sampled. If not
-        given, a random point is drawn from the prior.
+        Parameters of the fiducial waveform. If not given, they are drawn from the
+        prior.
     parameter_bounds: dict, optional
-        Bounds (lists) of the parameters to be updated, for finding the fiducial
-        parameters. By default those of the priors.
+        Bounds (lists) of the parameters to be updated. The default is those of the
+        priors.
     maximization_kwargs: dict, optional
         Additional arguments of :code:`scipy.optimize.differential_evolution`
     update_fiducial_parameters: bool, optional
-        Whether to update the fiducial parameters by maximizing the exact
-        time-domain likelihood
+        Whether to update the fiducial parameters by maximizing the exact likelihood
     parameters_to_be_updated: list, optional
-        Parameters over which the likelihood is maximized. The others keep their
-        fiducial values.
+        Parameters over which the likelihood is maximized
     chi: float, optional
-        Tunable parameter which scales the differential phase change used to set up the bins
+        Tunable parameter which scales the differential phase change used to set up
+        the bins
     epsilon: (array_like, dict), optional
         Differential phase change in each bin of the inspiral, before and after
-        :code:`time_split`. Smaller values give more bins. The defaults of epsilon, spacing
-        and spacing_times depend on the waveform: about 85 bins for IMRPhenomT and
-        IMRPhenomTHM, 195 for IMRPhenomTP and IMRPhenomTPHM with lalsimulation, and 167
-        for these two with phenomxpy and for the surrogates, for 4 s of data at 2048 Hz.
-        See the note on bins in docs/usage.md.
+        :code:`time_split`. The defaults of epsilon, spacing and spacing_times depend
+        on the waveform, see :code:`DEFAULT_BINS` and docs/usage.md.
     time_split: (float, dict), optional
         Time relative to the peak, in seconds, at which epsilon changes
     spacing: array_like, optional
@@ -82,7 +84,7 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
     spacing_times: array_like, optional
         Times relative to the peak, in seconds, at which the spacing changes
     spline_degree: int, optional
-        Degree of the splines, from 1 to 5. Degree 1 is linear interpolation in each bin.
+        Degree of the splines, from 1 (linear) to 5
 
     See :code:`TimeDomainGravitationalWaveTransient` for the other parameters. The
     arguments epsilon and time_split can also be dictionaries labelled by the names of
@@ -127,6 +129,11 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
         self.modes = get_mode_array(self._approximant, waveform_arguments.get("mode_array"))
         # The modes with m = 0 are only added once
         self._sign_minus_m = np.array([[(-1) ** ell if m > 0 else 0] for ell, m in self.modes])
+        # Scaled fiducial modes only depend on m, and each is used for the sum of the modes with that m
+        self._uses_scaled_modes = self._approximant in SCALED_MODE_APPROXIMANTS
+        orders = [m for _, m in self.modes]
+        self._fiducial_orders = list(dict.fromkeys(orders))
+        self._sum_over_ell = np.array([[float(m == order) for m in orders] for order in self._fiducial_orders])
         self.gamma = np.array([5 / 8, 3 / 8, 1 / 4, -3 / 8])
         self.chi = chi
         default_bins = DEFAULT_BINS[self._approximant]
@@ -269,6 +276,9 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
         return parameters
 
     def lnlike_scipy_maximize(self, parameter_list):
+        """
+        Negative exact log likelihood ratio for a list of the parameters to be updated
+        """
         parameters = {**self.fiducial_parameters, **dict(zip(self.parameters_to_be_updated, parameter_list))}
         return -self.exact_log_likelihood_ratio(parameters)
 
@@ -277,9 +287,6 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
     def setup_bins(self, interferometer, parameters):
         """
         Set up the time bins of an interferometer, which cover the full data segment
-
-        The bins are set up on times that are zero at the sample closest to the peak of
-        the fiducial signal, so they do not depend on where the peak is between two samples.
 
         Parameters
         ==========
@@ -352,10 +359,10 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
 
     def compute_fiducial_waveform(self, interferometer, parameters):
         """
-        Compute the fiducial modes at the times of the data
+        Compute the fiducial modes, which are not truncated, at the times of the data
 
-        They are not truncated, since the ratio to them is needed at all times. For precessing
-        spins they are the modes for the spin components along the orbital angular momentum.
+        For precessing spins they are computed from the spin components along the orbital
+        angular momentum.
 
         Parameters
         ==========
@@ -366,14 +373,21 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
 
         Returns
         =======
-        array_like: The fiducial modes, of shape (number of modes, number of times)
+        array_like: The fiducial modes, of shape (number of modes, number of times). With
+            :code:`get_scaled_modes` there is one for each m.
         """
         times = get_times_from_peak(interferometer, parameters)
         source_parameters = self.waveform_generator.get_source_parameters(parameters)
+        if self._uses_scaled_modes:
+            waveform_arguments = dict(self.waveform_generator.waveform_arguments, mode_array=[(2, 2)])
+            h22 = self.waveform_generator.mode_source_model(
+                times, **source_parameters, truncate=False, **waveform_arguments
+            )[2, 2]
+            return get_scaled_modes(h22[0] if self.precessing else h22, self._fiducial_orders)
         if self.precessing:
             waveform_arguments = dict(
                 self.waveform_generator.waveform_arguments,
-                waveform_approximant=PRECESSING_APPROXIMANTS[self._approximant],
+                waveform_approximant=CO_PRECESSING_APPROXIMANTS[self._approximant],
             )
             modes = phenomt_binary_black_hole_modes(
                 times,
@@ -381,10 +395,6 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
                 truncate=False,
                 **waveform_arguments,
             )
-        elif self._approximant in SURROGATE_MODES:
-            waveform_arguments = dict(self.waveform_generator.waveform_arguments, mode_array=[(2, 2)])
-            h22 = phenomt_binary_black_hole_modes(times, **source_parameters, truncate=False, **waveform_arguments)
-            return get_scaled_modes(h22[2, 2], self.modes)
         else:
             if self.modes != [(2, 2)]:
                 source_parameters = get_safe_fiducial_parameters(source_parameters)
@@ -452,8 +462,7 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
             )
 
     def _warn_if_template_starts_in_segment(self, modes, interferometer, parameters):
-        # Modes that vanish at all the bin edges, such as those with odd m for equal masses, are not a late start.
-        # The first element alone settles nearly every call, and is much faster to check.
+        # Modes that vanish at all the bin edges, such as those with odd m for equal masses, are not a late start
         if self._warned_about_template_start or modes[0, 0] != 0 or modes[:, 0].any() or not modes.any():
             return
         self._warned_about_template_start = True
@@ -466,6 +475,11 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
     # Likelihood
 
     def calculate_inner_products(self, interferometer, parameters):
+        """
+        Compute the inner products of an interferometer from the summary data
+
+        See :code:`TimeDomainGravitationalWaveTransient.calculate_inner_products`.
+        """
         D, S = self.summary_data[interferometer.name]
         hlm = self.compute_modes_at_bin_edges(interferometer, parameters)
         f_plus, f_cross = get_antenna_response(interferometer, parameters)
@@ -487,7 +501,10 @@ class RelativeBinningTimeDomainGravitationalWaveTransient(TimeDomainGravitationa
         # which is Re[sum_lm G_lm h_lm]
         F = f_plus + 1j * f_cross
         G_lm = F * Y_lm + self._sign_minus_m * np.conjugate(F * Y_lminusm)
-        z = (G_lm * hlm / self.fiducial_waveform_points[interferometer.name]).ravel()
+        modes = G_lm * hlm
+        if self._uses_scaled_modes:
+            modes = np.dot(self._sum_over_ell, modes)
+        z = (modes / self.fiducial_waveform_points[interferometer.name]).ravel()
         w = np.concatenate((z.real, z.imag))
         return np.dot(D, w), np.dot(w, np.dot(S, w))
 
@@ -512,42 +529,41 @@ def get_aligned_spin_parameters(parameters):
     return aligned
 
 
-def get_scaled_modes(h22, modes):
+def get_scaled_modes(h22, orders):
     """
-    Fiducial modes made from the (2, 2) mode, with its amplitude and with m / 2 times its phase
+    Fiducial modes with the amplitude of the (2, 2) mode and m / 2 times its phase
 
-    Some modes of the surrogates cross zero or, for m = 0, do not oscillate, so they can not be used as fiducial modes.
-    The ratios to these modes are smooth, since they are the modes in the frame that rotates with the orbit.
+    These are used for waveforms with modes that cross zero or do not oscillate.
 
     Parameters
     ==========
     h22: array_like
         The (2, 2) mode at the times of the data
-    modes: list
-        Modes (l, m)
+    orders: list
+        Values of m
 
     Returns
     =======
-    array_like: The fiducial modes, of shape (number of modes, number of times)
+    array_like: The fiducial modes, of shape (number of orders, number of times)
     """
     amplitude = np.abs(h22)
     phase = np.unwrap(np.angle(h22))
-    # The surrogates end 135 total masses after the peak. A template can end later than the fiducial waveform, so the
-    # amplitude is held at its last value. Otherwise the ratio would be very large there.
-    last = np.nonzero(amplitude)[0][-1]
-    amplitude[last:] = amplitude[last]
-    phase[last:] = phase[last]
-    return np.array([amplitude * np.exp(0.5j * m * phase) for _, m in modes])
+    # A template can start earlier or end later than the fiducial waveform, so the amplitude is held at its first and
+    # last values
+    first, last = np.nonzero(amplitude)[0][[0, -1]]
+    for outside, edge in ((slice(None, first), first), (slice(last, None), last)):
+        amplitude[outside] = amplitude[edge]
+        phase[outside] = phase[edge]
+    return np.array([amplitude * np.exp(0.5j * m * phase) for m in orders])
 
 
 def get_safe_fiducial_parameters(parameters, maximum_mass_ratio=0.99):
     """
-    Change fiducial parameters such that no mode vanishes and the ratio to each fiducial mode is smooth
+    Change fiducial parameters such that no fiducial mode vanishes
 
-    The modes with odd m are zero for equal masses and equal spins, so the mass ratio
-    is limited at the same chirp mass. The amplitude of the (2, 1) mode can also cross
-    zero during the inspiral if the spins are different, so both spins are set to the
-    effective spin.
+    The mass ratio is limited, since the modes with odd m are zero for equal masses and
+    spins. Both spins are set to the effective spin, since the (2, 1) mode can cross
+    zero for different spins.
 
     Parameters
     ==========
