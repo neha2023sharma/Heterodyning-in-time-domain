@@ -96,9 +96,7 @@ def _get_spherical_harmonic_function():
 
 def spin_weighted_spherical_harmonic(theta, phi, ell, m):
     """
-    Compute the spherical harmonic of spin weight -2
-
-    This uses phenomxpy, or lal if phenomxpy is not installed. The two are identical.
+    Compute the spherical harmonic of spin weight -2, with phenomxpy or lal
 
     Parameters
     ==========

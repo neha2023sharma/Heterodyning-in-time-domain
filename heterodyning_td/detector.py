@@ -1,9 +1,8 @@
 """
-Projection of time-domain waveforms on bilby interferometers.
+Projection of time-domain waveforms on the interferometers
 
-The waveform is evaluated directly at the times of the data, relative to the arrival
-of the peak in each interferometer. No Fourier transform is involved, unlike in
-:code:`bilby.gw.detector.Interferometer.get_detector_response`.
+The waveform is evaluated at the times of the data relative to the arrival of the peak
+in each interferometer, without a Fourier transform.
 """
 import numpy as np
 from bilby.core.utils import logger

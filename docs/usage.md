@@ -50,7 +50,7 @@ likelihood.log_likelihood_ratio(parameters)
 
 The scripts in `examples` run the full parameter estimation.
 
-## Things to know
+## Usage notes
 
 - **Injections:** use `inject_time_domain_signal`. The injection methods of bilby work in the frequency domain, remove the signal below `minimum_frequency` of the interferometer and wrap it around the ends of the data. They raise an error with `TimeDomainWaveformGenerator`.
 - **Two minimum frequencies:** `minimum_frequency` of the interferometer sets the lower edge of the analysis band, 20 Hz by default. In the noise covariance matrix, the power spectral density outside the band is replaced by 100 times its maximum there, as in bilby PR #1161, so noise outside the band is ignored. The factor is the argument `fill_multiplier` of `ToeplitzNoiseCovariance.from_interferometer`. `minimum_frequency` in the waveform arguments is where the waveform starts. The signal should reach it before the start of the data, and a warning is given if it does not.
@@ -84,7 +84,7 @@ These are the largest errors of ln L for IMRPhenom waveforms, for at least 31 si
 
 | Bins | T | THM | TP, phenomxpy | TPHM, phenomxpy | TP, lalsimulation | TPHM, lalsimulation |
 |---|---|---|---|---|---|---|
-| 85 | **0.008** | **0.02** | 0.11 | 0.11 | 1.0 | 1.0 |
+| 85 | **0.008** | **0.07** | 0.11 | 0.11 | 1.0 | 1.0 |
 | 167 | 0.001 | 0.004 | **0.005** | **0.006** | 0.15 | 0.15 |
 | 195 | 0.001 | 0.001 | 0.004 | 0.004 | **0.005** | **0.005** |
 

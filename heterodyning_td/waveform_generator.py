@@ -17,19 +17,14 @@ class _NoFrequencyDomainPolarizations(dict):
 
 class TimeDomainWaveformGenerator(WaveformGenerator):
     """
-    Waveform generator that evaluates time-domain source models at any times
-
-    The signal arrives at a different time in each interferometer, so the likelihoods
-    evaluate the waveform at the times of the data relative to the peak in each of them.
+    Waveform generator that evaluates time-domain source models at given times
 
     Parameters
     ==========
     time_domain_source_model: func, optional
         Function that returns the polarizations, with the times relative to the
-        peak as its first argument. The default depends on the waveform_approximant in
-        the waveform_arguments: :code:`heterodyning_td.source.phenomtp_binary_black_hole`
-        for IMRPhenomTP and IMRPhenomTPHM, and otherwise
-        :code:`heterodyning_td.source.phenomt_binary_black_hole`.
+        peak as its first argument. The default depends on the waveform_approximant,
+        see :code:`heterodyning_td.source`.
     mode_source_model: func, optional
         Function that returns the separate modes, used for relative binning. The
         default is the function with the suffix :code:`_modes`.
@@ -113,9 +108,6 @@ class TimeDomainWaveformGenerator(WaveformGenerator):
         """
         Return an empty dictionary, since there are no frequency-domain polarizations
 
-        :code:`bilby` calls this method and passes the result on to
-        :code:`calculate_snrs` of the likelihood. The likelihoods in this package do
-        not use it, and evaluate the waveform at the times of each interferometer instead.
-        Injecting a signal with the methods of :code:`bilby` raises an error.
+        :code:`bilby` passes it to the likelihood, which does not use it.
         """
         return _NoFrequencyDomainPolarizations()

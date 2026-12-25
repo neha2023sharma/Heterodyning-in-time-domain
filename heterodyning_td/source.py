@@ -1,6 +1,5 @@
 """
-Source models for the time-domain waveforms IMRPhenomT and IMRPhenomTHM (aligned spins), and IMRPhenomTP and
-IMRPhenomTPHM (precessing spins).
+Source models for time-domain waveforms with aligned and precessing spins
 """
 from functools import lru_cache
 
@@ -75,13 +74,12 @@ def phenomt_binary_black_hole(
     time_array, mass_1, mass_2, chi_1, chi_2, luminosity_distance, theta_jn, phase, **waveform_kwargs
 ):
     """
-    Polarizations of an aligned-spin binary black hole with IMRPhenomT or IMRPhenomTHM
+    Polarizations of an aligned-spin binary black hole
 
     Parameters
     ==========
     time_array: array_like
-        Times in seconds at which the waveform is evaluated, relative to the peak
-        of the (2, 2) mode
+        Times in seconds, relative to the peak of the (2, 2) mode
     mass_1: float
         The mass of the first object in solar masses, in the detector frame
     mass_2: float
@@ -100,20 +98,18 @@ def phenomt_binary_black_hole(
         Optional arguments:
 
         - waveform_approximant: IMRPhenomT or IMRPhenomTHM (default)
-        - mode_array: modes (l, m) of IMRPhenomTHM, by default all of them. The
+        - mode_array: modes (l, m), by default all the modes of the approximant. The
           modes (l, -m) are always included.
-        - waveform_backend: phenomxpy (default) or lalsimulation, which needs the
-          modified lalsuite, see :code:`heterodyning_td.waveform_backends`
+        - waveform_backend: "phenomxpy" (default) or "lalsimulation"
         - minimum_frequency: frequency of the (2, 2) mode in Hz at which the
           waveform starts (default 10)
         - reference_frequency: reference frequency in Hz (default 10)
-        - delta_time: time step in seconds from which lalsimulation computes the
-          end of the waveform (default 1 / 4096). Not used by phenomxpy.
+        - delta_time: time step in seconds used by lalsimulation (default 1 / 4096)
 
     Returns
     =======
     dict: The plus and cross polarizations. They are zero before the (2, 2) mode
-        reaches the minimum frequency and after the end of the ringdown.
+        reaches the minimum frequency and after the end of the waveform.
     """
     backend, approximant, modes, arguments = _get_backend_arguments(
         dict(
@@ -133,7 +129,7 @@ def phenomt_binary_black_hole_modes(
     **waveform_kwargs
 ):
     """
-    Separate modes of an aligned-spin binary black hole with IMRPhenomT or IMRPhenomTHM
+    Separate modes of an aligned-spin binary black hole
 
     The polarizations are h_plus - i h_cross = sum_lm Y_lm h_lm + Y_l-m h_l-m, with
     h_l-m = (-1)^l conj(h_lm) and the spherical harmonics of spin weight -2 at
@@ -142,9 +138,8 @@ def phenomt_binary_black_hole_modes(
     Parameters
     ==========
     truncate: bool, optional
-        If True, the modes are zero before the (2, 2) mode reaches the minimum
-        frequency and after the end of the ringdown. The fiducial waveform of
-        relative binning is not truncated, since the ratio to it is needed at all times.
+        Whether the modes are zero before the (2, 2) mode reaches the minimum
+        frequency and after the end of the ringdown
 
     See :code:`phenomt_binary_black_hole` for the other parameters.
 
@@ -170,13 +165,13 @@ def phenomtp_binary_black_hole(
     **waveform_kwargs
 ):
     """
-    Polarizations of a precessing binary black hole with IMRPhenomTP or IMRPhenomTPHM
+    Polarizations of a precessing binary black hole
 
     Parameters
     ==========
     time_array: array_like
-        Times in seconds at which the waveform is evaluated, relative to the peak
-        of the (2, 2) mode in the co-precessing frame
+        Times in seconds, relative to the peak of the (2, 2) mode in the co-precessing
+        frame
     mass_1: float
         The mass of the first object in solar masses, in the detector frame
     mass_2: float
@@ -199,14 +194,13 @@ def phenomtp_binary_black_hole(
     waveform_kwargs: dict
         The optional arguments of :code:`phenomt_binary_black_hole`, with
         waveform_approximant IMRPhenomTP or IMRPhenomTPHM (default). The mode_array
-        selects the modes in the co-precessing frame. The spin angles are defined at
-        the reference_frequency. With lalsimulation, delta_time is also the time
-        step of the precession angles.
+        selects modes in the co-precessing frame, and the spin angles are defined at
+        the reference_frequency.
 
     Returns
     =======
     dict: The plus and cross polarizations. They are zero before the (2, 2) mode
-        reaches the minimum frequency and after the end of the ringdown.
+        reaches the minimum frequency and after the end of the waveform.
     """
     modes = phenomtp_binary_black_hole_modes(
         time_array, mass_1, mass_2, a_1, a_2, tilt_1, tilt_2, phi_12, phi_jl, luminosity_distance, theta_jn, phase,
@@ -223,17 +217,17 @@ def phenomtp_binary_black_hole_modes(
     truncate=True, **waveform_kwargs
 ):
     """
-    Co-precessing modes of a precessing binary black hole with IMRPhenomTP or IMRPhenomTPHM
+    Co-precessing modes of a precessing binary black hole
 
     The polarizations are h_plus - i h_cross = sum_lm Z_lm h_lm + Z_l-m h_l-m, with
-    h_l-m = (-1)^l conj(h_lm). The factors Z_lm depend on time. They contain the rotation
-    from the co-precessing frame and the spherical harmonics.
+    h_l-m = (-1)^l conj(h_lm). The factors Z_lm(t) contain the rotation from the
+    co-precessing frame and the spherical harmonics.
 
     Parameters
     ==========
     truncate: bool, optional
-        Must be True, since the precession angles are not defined before the (2, 2)
-        mode reaches the minimum frequency.
+        Must be True, since the precession angles are only defined
+        after the (2, 2) mode reaches the minimum frequency
 
     See :code:`phenomtp_binary_black_hole` for the other parameters.
 

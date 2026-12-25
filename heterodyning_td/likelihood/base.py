@@ -100,21 +100,18 @@ class TimeDomainGravitationalWaveTransient(GravitationalWaveTransient):
         """
         Evaluate the waveform at the times of an interferometer
 
-        The waveform is computed at once for the times of all interferometers, and kept for the
-        other interferometers, since most of the cost can be independent of the number of times.
+        The waveform is computed once for the times of all interferometers.
 
         Parameters
         ==========
         waveform_function: func
-            Method of the waveform generator with the arguments times and parameters, that
-            returns a dictionary of arrays with the times along the last axis
+            Method of the waveform generator with the arguments times and parameters
         interferometer: bilby.gw.detector.Interferometer
             The interferometer
         parameters: dict
             Parameters of the signal, including ra, dec and geocent_time
         indices: dict, optional
-            Indices of the samples of each interferometer, labelled by its name. The
-            default is all the samples.
+            Indices of the samples of each interferometer. The default is all the samples.
 
         Returns
         =======
